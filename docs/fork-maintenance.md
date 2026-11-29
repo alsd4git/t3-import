@@ -43,7 +43,8 @@ issue and installation links without rewriting historical validation reports.
 ## Release process
 
 Update `package.json`, its root entry in `package-lock.json`, the changelog and
-versioned installation instructions together. Push the commit to `main` and
+versioned installation instructions together. Use
+`git -c push.followTags=false push origin main` to push the commit separately, and
 wait for all nine Windows, macOS and Ubuntu Node 22/24/26 CI jobs to pass. Then push
 an immutable tag exactly matching the package version, such as
 `v0.1.2-alsd.1`. The tag workflow verifies the tag, package name, lockfile and
@@ -53,10 +54,13 @@ the run is still pending, wait for it to pass and rerun the tag workflow.
 
 After CI passes, the workflow builds one npm tarball, SHA-256 checksum and
 changelog notes. It installs and tests that tarball on Ubuntu before uploading
-it as part of the `release-<tag>` workflow artifact. It publishes that exact tarball publicly under
-`latest` with npm provenance. On success, it creates a regular GitHub release marked Latest, with
-the same tarball and checksum. A rerun skips npm only when the already published
-version has identical SHA-512 integrity. Existing GitHub release assets are
+it as part of the `release-<tag>` workflow artifact. It publishes that exact tarball
+under `latest` with npm provenance, then waits up to 15 minutes for npm's public
+registry to report the expected SHA-512 integrity. npm can accept the upload
+before its automated scans finish. A rerun waits on an already pending version
+and skips the upload if it is already public. If the wait expires, check the
+version on npm and rerun after it is public. Once verified, the workflow creates
+a regular GitHub release marked Latest, with the same tarball and checksum. Existing GitHub release assets are
 downloaded and byte-compared; mismatches stop the workflow, and missing assets
 are added without replacing existing ones. Do not move or reuse published tags
 or package versions.

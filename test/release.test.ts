@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // @ts-expect-error Release helpers are plain Node.js JavaScript used by the workflow.
-import { packedArtifact, releaseNotes, supportsTrustedPublishing, validateRelease } from '../scripts/release.mjs';
+import { packedArtifact, publishAndVerify, releaseNotes, supportsTrustedPublishing, validateRelease } from '../scripts/release.mjs';
 
 describe('release helpers', () => {
   const packageJson = { name: '@alsdd/t3-import', version: '0.1.2-alsd.1' };
@@ -34,5 +34,43 @@ describe('release helpers', () => {
     expect(supportsTrustedPublishing('npm/11.5.0 node/v22.0.0')).toBe(false);
     expect(supportsTrustedPublishing('npm/11.5.1 node/v22.0.0')).toBe(true);
     expect(supportsTrustedPublishing('npm/12.2.0 node/v24.0.0')).toBe(true);
+  });
+});
+
+
+describe('npm publication verification', () => {
+  const integrity = 'sha512-expected';
+  const wait = async () => {};
+
+  it('waits for an accepted upload to become public', async () => {
+    const lookup = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(integrity);
+    const upload = vi.fn().mockResolvedValue(undefined);
+    await expect(publishAndVerify(lookup, upload, integrity, { wait, attempts: 2 })).resolves.toBeUndefined();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits for an already staged version without repeating the upload', async () => {
+    const lookup = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(integrity);
+    const conflict = Object.assign(new Error('npm publish failed'), {
+      stderrText: 'npm error code E409\nnpm error 409 Cannot publish over previously staged version',
+    });
+    const upload = vi.fn().mockRejectedValue(conflict);
+    await expect(publishAndVerify(lookup, upload, integrity, { wait, attempts: 1 })).resolves.toBeUndefined();
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips uploads for public versions and rejects a different artifact', async () => {
+    const upload = vi.fn();
+    await expect(publishAndVerify(async () => integrity, upload, integrity)).resolves.toBeUndefined();
+    await expect(publishAndVerify(async () => 'sha512-different', upload, integrity)).rejects.toThrow('different dist.integrity');
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('fails if the version never becomes public or upload fails for another reason', async () => {
+    const lookup = async () => null;
+    await expect(publishAndVerify(lookup, wait, integrity, { wait, attempts: 2 })).rejects.toThrow('still unavailable');
+    const error = new Error('npm refused the upload');
+    await expect(publishAndVerify(lookup, vi.fn().mockRejectedValue(error), integrity)).rejects.toBe(error);
   });
 });

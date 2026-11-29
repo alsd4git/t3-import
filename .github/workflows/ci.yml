@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches-ignore: ['dependabot/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -31,7 +33,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'alsd4git/t3-import'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: write
@@ -75,7 +77,7 @@ jobs:
           path: artifacts/release/*
           if-no-files-found: error
           retention-days: 30
-      - name: Publish exact release tarball to npm
+      - name: Publish and verify the release tarball on npm
         run: npm run release:ci -- publish
       - name: Create or resume GitHub release
         env:

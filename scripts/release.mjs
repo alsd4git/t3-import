@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,6 +89,40 @@ async function prepare() {
   await writeFile(join(out, 'release-manifest.json'), JSON.stringify({ tag, name: packageJson.name, version: packageJson.version, tarball: tarballName, sha256 }, null, 2) + '\n');
 }
 
+async function registryIntegrity(name, version) {
+  const url = `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`npm registry returned HTTP ${response.status} for ${name}@${version}`);
+  const { dist } = await response.json();
+  if (typeof dist?.integrity !== 'string') throw new Error(`Missing npm integrity for ${name}@${version}`);
+  return dist.integrity;
+}
+
+export async function publishAndVerify(lookup, upload, expected, {
+  attempts = 31,
+  wait = () => delay(30_000),
+} = {}) {
+  let actual = await lookup();
+  if (actual === null) {
+    try {
+      await upload();
+      console.log('npm accepted the upload. Waiting for registry availability.');
+    } catch (error) {
+      const stderr = String(error.stderrText ?? '');
+      if (!stderr.includes('E409') || !stderr.includes('Cannot publish over previously staged version')) throw error;
+      console.log('npm already has this version pending. Waiting for registry availability.');
+    }
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) await wait();
+      actual = await lookup();
+      if (actual !== null) break;
+    }
+  }
+  if (actual === null) throw new Error('npm version is still unavailable. Check its status on npm and rerun the release after it is public.');
+  if (actual !== expected) throw new Error('Published npm version has different dist.integrity; refusing to continue');
+}
+
 async function publish() {
   const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   const lockJson = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'));
@@ -100,20 +135,13 @@ async function publish() {
   const tarball = await readFile(tarballPath);
   if (createHash('sha256').update(tarball).digest('hex') !== manifest.sha256) throw new Error('Release tarball SHA-256 does not match manifest');
 
-  let existing;
-  try {
-    existing = JSON.parse(await npm(['view', `${packageJson.name}@${packageJson.version}`, 'dist.integrity', '--json']));
-  } catch (error) {
-    if (!String(error.stderrText ?? error.message).includes('E404')) throw error;
-  }
-  if (existing) {
-    const expected = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
-    if (existing !== expected) throw new Error('Published npm version has different dist.integrity; refusing to continue');
-    console.log(`npm ${packageJson.name}@${packageJson.version} already matches this tarball`);
-    return;
-  }
-  await npm(['publish', tarballPath, '--access', 'public', '--tag', 'latest', '--provenance']);
-  console.log(`Published ${packageJson.name}@${packageJson.version} from ${manifest.tarball}`);
+  const expected = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+  await publishAndVerify(
+    () => registryIntegrity(packageJson.name, packageJson.version),
+    () => npm(['publish', tarballPath, '--access', 'public', '--tag', 'latest', '--provenance']),
+    expected,
+  );
+  console.log(`Verified npm ${packageJson.name}@${packageJson.version} matches ${manifest.tarball}`);
 }
 
 async function githubRelease() {
