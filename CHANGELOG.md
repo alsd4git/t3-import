@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13-alsd.2
+
+- Update Zod and the test toolchain to address dependency advisories.
+- Wait for npm to expose the verified tarball after its registry scan before creating the GitHub release.
+- Avoid duplicate Dependabot CI runs and give macOS integration tests more time on hosted runners.
+
 ## 0.1.13-alsd.1
 
 - Support T3 Code 0.1.11, 0.1.12 and 0.1.13 (schemas 102, 117 and 119) with separate pinned persistence runtimes.
