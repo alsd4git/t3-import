@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13-alsd.1
+
+- Support T3 Code 0.1.11, 0.1.12 and 0.1.13 (schemas 102, 117 and 119) with separate pinned persistence runtimes.
+- Reuse the successful main CI run for the release commit and test the actual npm tarball before publishing.
+
 ## 0.1.10-alsd.1
 
 - Support T3 0.1.9 migration 81 and T3 0.1.10 migration 96 with separate pinned official runtimes.

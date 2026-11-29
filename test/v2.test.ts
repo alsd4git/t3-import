@@ -23,6 +23,9 @@ describe.each([
   { migration: 80, release: "0.1.8", directory: "t3-v018" },
   { migration: 81, release: "0.1.9", directory: "t3-v019" },
   { migration: 96, release: "0.1.10", directory: "t3-v0110" },
+  { migration: 102, release: "0.1.11", directory: "t3-v0111" },
+  { migration: 117, release: "0.1.12", directory: "t3-v0112" },
+  { migration: 119, release: "0.1.13", directory: "t3-v0113" },
 ])("T3 $release / V2 migration $migration", ({ migration, directory }) => {
 let root: string;
 let ledger: string | undefined;

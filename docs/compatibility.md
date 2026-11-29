@@ -1,8 +1,27 @@
 # T3 compatibility validation
 
-The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81 and 96 explicitly. A supported number
+The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117 and 119 explicitly. A supported number
 must also pass integrity and required-column checks. This is not a promise that
 every future T3 commit retaining the same migration number will remain compatible.
+
+## T3 0.1.13 / migration 119
+
+Migration 118 adds workflow pool storage. Migration 119 adds indexed subject
+metadata to workflow runs. The 0.1.13 persistence runtime uses Effect 4.1.5.
+The importer accepts the stable schema 119 after T3 has completed the upgrade.
+
+## T3 0.1.11 and 0.1.12 / migrations 102 and 117
+
+Migration 102 adds per-thread item totals maintained by SQLite triggers.
+Migrations 103–117 add tracked project folders, task folders, issue tracker
+accounts, workflows and persisted fork history membership, among other changes.
+T3 0.1.12 also guards migration 75 against malformed JSON when migrating older
+databases. The importer validates the recorded schema and uses the matching
+official writer. Only T3 runs upgrades on user databases.
+
+The 0.1.11 and 0.1.12 runtimes use their respective upstream release pins and
+Effect 4.1.3 and 4.1.5. Intermediate schemas between the stable versions remain
+unsupported.
 
 ## T3 0.1.9 and 0.1.10 / migrations 81 and 96
 

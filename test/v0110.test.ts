@@ -22,7 +22,7 @@ afterEach(() => {
 });
 const citation = `[Assistant quote](t3-citation://v1/local/thread/message?${new URLSearchParams({ text: "lighthouse guides ships", comment: "searchable commentary", start: "0", end: "22", prefix: "", suffix: "" })})`;
 function verifySearch(db: Database.Database) {
-  expect(db.prepare("SELECT search_text FROM orchestration_v2_projection_messages WHERE role='assistant'").all()).toEqual([{ search_text: "lighthouse guides ships\nComment: searchable commentary" }]);
+  expect(db.prepare("SELECT search_text FROM orchestration_v2_projection_messages WHERE role='assistant' AND search_text IS NOT NULL").all()).toEqual([{ search_text: "lighthouse guides ships\nComment: searchable commentary" }]);
   expect(db.prepare("SELECT COUNT(*) n FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH 'commentary'").get()).toEqual({ n: 1 });
 }
 function verifyCounts(db: Database.Database) {
@@ -30,13 +30,37 @@ function verifyCounts(db: Database.Database) {
   const expected = db.prepare("SELECT thread_id,COALESCE(run_id,'') run_key,COUNT(*) item_count FROM orchestration_v2_projection_turn_items GROUP BY thread_id,run_id ORDER BY thread_id,run_key").all();
   expect(actual).toEqual(expected);
 }
-it.each([{ migration: 81, directory: "t3-v019" }, { migration: 96, directory: "t3-v0110" }])("upgrades populated schema 80 to $migration and preserves searchable history through sync", async ({ migration, directory }) => {
-  const paths = createTarget(root, 80);
+function verifyThreadCounts(db: Database.Database) {
+  const actual = db.prepare("SELECT thread_id,item_count FROM orchestration_v2_projection_thread_item_counts ORDER BY thread_id").all();
+  const expected = db.prepare(`
+    SELECT items.thread_id, COUNT(*) item_count
+    FROM orchestration_v2_projection_turn_items AS items
+    WHERE items.run_id IS NULL OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs AS runs WHERE runs.run_id = items.run_id
+    )
+    GROUP BY items.thread_id ORDER BY items.thread_id
+  `).all();
+  expect(actual).toEqual(expected);
+}
+it.each([
+  { source: 80, migration: 81, directory: "t3-v019" },
+  { source: 80, migration: 96, directory: "t3-v0110" },
+  { source: 96, migration: 102, directory: "t3-v0111" },
+  { source: 102, migration: 117, directory: "t3-v0112" },
+  { source: 117, migration: 119, directory: "t3-v0113" },
+])("upgrades populated schema $source to $migration and preserves searchable history through sync", async ({ source, migration, directory }) => {
+  const paths = createTarget(root, source);
   const conversation = canonicalConversation(root);
   conversation.threads[0]!.turns[0]!.assistant[0]!.text = citation;
   await importConversations([{ conversation, resume: true }], paths, { dryRun: false, resume: true });
   const before = new Database(paths.dbPath);
   const messages = before.prepare("SELECT message_id,payload_json FROM orchestration_v2_projection_messages ORDER BY message_id").all();
+  if (source === 117) {
+    before.prepare(`
+      INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+      VALUES ('test-run', 'test-workflow', 1, 'engine', 'test-key', 'Existing workflow', 'completed', '2026-01-01', '2026-01-01')
+    `).run();
+  }
   const events = before.prepare("SELECT * FROM orchestration_events ORDER BY sequence").all();
   before.close();
   const runtime = await import(new URL(`../vendor/${directory}/runtime.mjs`, import.meta.url).href);
@@ -47,20 +71,47 @@ it.each([{ migration: 81, directory: "t3-v019" }, { migration: 96, directory: "t
     expect(db.prepare("SELECT message_id,payload_json FROM orchestration_v2_projection_messages ORDER BY message_id").all()).toEqual(messages);
     expect(db.prepare("SELECT * FROM orchestration_events ORDER BY sequence").all()).toEqual(events);
     verifySearch(db);
-    if (migration === 96) {
+    if (migration >= 96) {
       verifyCounts(db);
       db.prepare("UPDATE projection_projects SET has_custom_title=1").run();
+    }
+    if (migration >= 102) verifyThreadCounts(db);
+    if (migration >= 117) {
+      expect(db.prepare("SELECT tracked_folders_json FROM projection_projects").all()).toEqual([{ tracked_folders_json: "[]" }]);
+      db.prepare("UPDATE projection_projects SET tracked_folders_json=?").run('["docs"]');
     }
     expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
     expect(db.pragma("foreign_key_check")).toEqual([]);
   } finally { db.close(); }
   conversation.threads[0]!.title = "After upgrade";
+  if (migration >= 102) {
+    const thread = conversation.threads[0]!;
+    const nextTurn = structuredClone(thread.turns[0]!);
+    nextTurn.id = "turn-2";
+    nextTurn.user.sourceId = "user-2";
+    nextTurn.assistant[0]!.sourceId = "assistant-2";
+    nextTurn.assistant[0]!.text = "Fresh answer after upgrade";
+    nextTurn.activities = [];
+    thread.turns.push(nextTurn);
+  }
   expect((await syncConversations([{ conversation }], paths, { dryRun: false })).status).toBe("synced");
   expect((await syncConversations([{ conversation }], paths, { dryRun: false })).status).toBe("up-to-date");
   const synced = new Database(paths.dbPath);
   try {
     verifySearch(synced);
-    if (migration === 96) {
+    if (migration >= 102) {
+      expect(synced.prepare("SELECT COUNT(*) n FROM orchestration_v2_projection_messages").get()).toEqual({ n: 4 });
+      verifyThreadCounts(synced);
+    }
+    if (migration >= 117) {
+      expect(synced.prepare("SELECT tracked_folders_json FROM projection_projects").all()).toEqual([{ tracked_folders_json: '["docs"]' }]);
+    }
+    if (migration === 119) {
+      expect(synced.prepare("SELECT run_id, title, subject_json FROM workflow_runs").all())
+        .toEqual([{ run_id: "test-run", title: "Existing workflow", subject_json: null }]);
+      expect(synced.prepare("SELECT * FROM workflow_pool_places").all()).toEqual([]);
+    }
+    if (migration >= 96) {
       verifyCounts(synced);
       expect(synced.prepare("SELECT has_custom_title FROM projection_projects").all()).toEqual([{ has_custom_title: 1 }]);
     }
