@@ -47,11 +47,13 @@ versioned installation instructions together. Push the commit to `main` and
 wait for all nine Windows, macOS and Ubuntu Node 22/24/26 CI jobs to pass. Then push
 an immutable tag exactly matching the package version, such as
 `v0.1.2-alsd.1`. The tag workflow verifies the tag, package name, lockfile and
-that its commit is on `origin/main` before creating a release artifact.
+that its commit is on `origin/main` before creating a release artifact. It also
+requires a successful push run of `ci.yml` on `main` for that exact commit. If
+the run is still pending, wait for it to pass and rerun the tag workflow.
 
 After CI passes, the workflow builds one npm tarball, SHA-256 checksum and
-changelog notes, then uploads those files as the `release-<tag>` workflow
-artifact before publication. It publishes that exact tarball publicly under
+changelog notes. It installs and tests that tarball on Ubuntu before uploading
+it as part of the `release-<tag>` workflow artifact. It publishes that exact tarball publicly under
 `latest` with npm provenance. On success, it creates a regular GitHub release marked Latest, with
 the same tarball and checksum. A rerun skips npm only when the already published
 version has identical SHA-512 integrity. Existing GitHub release assets are
@@ -73,11 +75,11 @@ these exact values:
 The workflow uses npm 12.2.0, which supports trusted publishing and provenance.
 Enable direct publishing for the package: npm's current default is staging-only,
 and this workflow runs `npm publish` directly. No npm token or repository npm
-secret is used. The publishing job receives `id-token: write`; only the GitHub
-release step receives `GH_TOKEN` from `github.token`.
+secret is used. The publishing job receives `id-token: write`. The CI verification and GitHub
+release steps receive `GH_TOKEN` from `github.token`.
 
-The publish job runs only for a `v*` tag push in `alsd4git/t3-import`, after all
-nine test jobs pass. npm publication is therefore part of the authorized tag
+The publish job runs only for a `v*` tag push in `alsd4git/t3-import`. The
+tag workflow reuses the nine test jobs from the verified `main` run. npm publication is therefore part of the authorized tag
 release workflow. A published npm name/version cannot be reused for different
 contents.
 

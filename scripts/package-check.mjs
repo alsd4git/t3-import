@@ -52,17 +52,20 @@ function codexTurn(index, timestamp) {
   ];
 }
 
-try {
-  const packDirectory = join(temporaryRoot, "pack");
-  const installDirectory = join(temporaryRoot, "install");
-  await mkdir(packDirectory);
-  await mkdir(installDirectory);
-
-  const packOutput = runNpm(["pack", "--json", "--pack-destination", packDirectory]);
-  const packResult = JSON.parse(packOutput);
-  const packed = Array.isArray(packResult) ? packResult[0] : packResult[metadata.name];
+function packTarball(directory) {
+  const packOutput = runNpm(["pack", "--json", "--pack-destination", directory]);
+  const result = JSON.parse(packOutput);
+  const packed = Array.isArray(result) ? result[0] : result[metadata.name];
   if (!packed?.filename) throw new Error("npm pack did not report a tarball filename.");
-  const tarball = join(packDirectory, packed.filename);
+  return join(directory, packed.filename);
+}
+
+try {
+  const installDirectory = join(temporaryRoot, "install");
+  await mkdir(installDirectory);
+  const tarball = process.argv[2] === undefined
+    ? packTarball(temporaryRoot)
+    : resolve(process.argv[2]);
 
   // Reproduce npm's blocked-native-install case before approving any scripts.
   runNpm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", installDirectory, tarball]);
@@ -89,7 +92,7 @@ try {
   const help = run(process.execPath, [cli, "--help"]);
   const version = run(process.execPath, [cli, "--version"]);
   assertIncludes(help, "Import selected conversations", "Installed CLI help");
-  assertIncludes(version.trim(), metadata.version, "Installed CLI version");
+  if (version.trim() !== metadata.version) throw new Error(`Installed CLI version ${version.trim()} does not match ${metadata.version}.`);
 
   const isolatedHome = join(temporaryRoot, "t3-home");
   const codexHome = join(temporaryRoot, "codex-home");
