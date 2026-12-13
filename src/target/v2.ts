@@ -7,7 +7,7 @@ import type { CanonicalThread } from "../core/types.js";
 import { threadWorkingDirectory } from "./destination.js";
 import { targetMigration } from "./schema.js";
 import { v2Profiles } from "./v2Profiles.js";
-import { openRemoteDelegatedTasks, pendingSubagentDeliveries, pendingDelegatedRunDeliveries } from "./v2Work.js";
+import { openRemoteDelegatedTasks, pendingSubagentDeliveries, pendingDelegatedRunDeliveries, pendingRecoveryWork } from "./v2Work.js";
 import { sourceDriver, nativeSessionId } from "../core/providers.js";
 
 type Json = Record<string, unknown>;
@@ -45,7 +45,8 @@ export function v2ThreadWorkWarning(db: Database.Database, threadId: string): st
   const openRemoteTask = openRemoteDelegatedTasks(db, threadId).length > 0;
   const pendingDelivery = pendingSubagentDeliveries(db, threadId).length > 0;
   const pendingRunDelivery = pendingDelegatedRunDeliveries(db, threadId).length > 0;
-  if (activeRun || activeSession || pendingEffect || nativeBackgroundWork || waitingLink || openRemoteTask || pendingDelivery || pendingRunDelivery) return "T3 V2 has unfinished work for this thread. Settle or stop it in T3 before synchronizing or replacing its history.";
+  const pendingRecovery = pendingRecoveryWork(db, threadId).length > 0;
+  if (activeRun || activeSession || pendingEffect || nativeBackgroundWork || waitingLink || openRemoteTask || pendingDelivery || pendingRunDelivery || pendingRecovery) return "T3 V2 has unfinished work for this thread. Settle or stop it in T3 before synchronizing or replacing its history.";
   return undefined;
 }
 

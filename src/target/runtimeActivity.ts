@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { TargetPaths } from "../core/types.js";
 import { isV2Database, targetMigration } from "./schema.js";
-import { openRemoteDelegatedTasks, pendingSubagentDeliveries, pendingDelegatedRunDeliveries } from "./v2Work.js";
+import { openRemoteDelegatedTasks, pendingSubagentDeliveries, pendingDelegatedRunDeliveries, pendingRecoveryWork } from "./v2Work.js";
 import { inspectSQLiteDependency } from "../core/sqlite.js";
 
 export interface RuntimeActivity {
@@ -147,6 +147,10 @@ function inspectV2(db: Database.Database, counts: Record<string, number>, work: 
   addIds(work, "v2-runtime-request", db, "orchestration_v2_projection_runtime_requests", "runtime_request_id");
   addIds(work, "v2-launch", db, "orchestration_v2_thread_launch_workflows", "command_id");
   addIds(work, "v2-item", db, "orchestration_v2_projection_turn_items", "turn_item_id");
+
+  const recovery = pendingRecoveryWork(db);
+  setCount(counts, "v2_pending_recovery_work", recovery.length);
+  for (const entry of recovery) work.push(`v2-recovery:${entry.threadId}:${entry.key}`);
 
   const now = new Date().toISOString();
   if (hasTable(db, "scheduled_tasks")) {

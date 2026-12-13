@@ -9,7 +9,7 @@ import { syncConversations } from "../src/target/sync.js";
 import { replaceConversations } from "../src/target/replace.js";
 import { validateTargetDatabase } from "../src/target/schema.js";
 
-describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119])("message search at migration %i", (migration) => {
+describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135])("message search at migration %i", (migration) => {
 let root: string;
 let previousLedger: string | undefined;
 beforeEach(() => {
@@ -50,11 +50,12 @@ it("indexes imported, synchronized and replaced messages through official trigge
   await replaceConversations([{ conversation }], paths, { dryRun: false });
   const replaced = new Database(paths.dbPath);
   try {
-    // Replacement retains the soft-deleted original thread's messages too.
-    expect(matches(replaced, "second")).toBe(4);
+    // Starting at migration 130, FTS excludes the soft-deleted original thread.
+    const replacementMatches = migration >= 130 ? 2 : 4;
+    expect(matches(replaced, "second")).toBe(replacementMatches);
     replaced.prepare("UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.text','Changed searchable answer') WHERE role='assistant'").run();
     expect(matches(replaced, "original")).toBe(0);
-    expect(matches(replaced, "Changed")).toBe(4);
+    expect(matches(replaced, "Changed")).toBe(replacementMatches);
     replaced.prepare("DELETE FROM orchestration_v2_projection_messages WHERE role='assistant'").run();
     expect(matches(replaced, "Changed")).toBe(0);
   } finally { replaced.close(); }
@@ -66,6 +67,8 @@ it("imports without the optional FTS extension", async () => {
   db.exec(`DROP TRIGGER orchestration_v2_message_search_insert;
     DROP TRIGGER orchestration_v2_message_search_update;
     DROP TRIGGER orchestration_v2_message_search_delete;
+    DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude;
+    DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include;
     DROP TABLE orchestration_v2_message_search`);
   expect(validateTargetDatabase(db).migration).toBe(migration);
   db.close();
@@ -75,7 +78,8 @@ it("imports without the optional FTS extension", async () => {
 it("refuses an incomplete FTS extension before writing", async () => {
   const paths = createTarget(root, migration);
   const db = new Database(paths.dbPath);
-  db.exec("DROP TRIGGER orchestration_v2_message_search_update");
+  const trigger = migration >= 130 ? "thread_exclude" : "update";
+  db.exec(`DROP TRIGGER orchestration_v2_message_search_${trigger}`);
   db.close();
   const before = readFileSync(paths.dbPath);
   await expect(importConversations([{ conversation: canonicalConversation(root), resume: true }], paths, { dryRun: false, resume: true })).rejects.toMatchObject({ exitCode: 3, message: expect.stringContaining("Incomplete T3 message search index") });

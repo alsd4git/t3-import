@@ -26,6 +26,9 @@ describe.each([
   { migration: 102, release: "0.1.11", directory: "t3-v0111" },
   { migration: 117, release: "0.1.12", directory: "t3-v0112" },
   { migration: 119, release: "0.1.13", directory: "t3-v0113" },
+  { migration: 130, release: "0.1.14", directory: "t3-v0114" },
+  { migration: 133, release: "0.1.15", directory: "t3-v0115" },
+  { migration: 135, release: "0.1.16", directory: "t3-v0116" },
 ])("T3 $release / V2 migration $migration", ({ migration, directory }) => {
 let root: string;
 let ledger: string | undefined;
@@ -304,6 +307,15 @@ it("refuses pending legacy hydration and queued V2 runs", async () => {
   const settledEffect = new Database(paths.dbPath);
   settledEffect.prepare("UPDATE orchestration_v2_effect_outbox SET status='cancelled'").run();
   settledEffect.close();
+  if (migration >= 130) {
+    const recovery = new Database(paths.dbPath);
+    try {
+      recovery.prepare("INSERT INTO pending_settle_scripts VALUES (?,?)").run(threadId, conversation.threads[0]!.updatedAt);
+      expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "target-busy", selectable: false });
+      await expect(replaceConversations([{ conversation }], paths, { dryRun: false })).rejects.toMatchObject({ exitCode: 4 });
+      recovery.prepare("DELETE FROM pending_settle_scripts WHERE thread_id=?").run(threadId);
+    } finally { recovery.close(); }
+  }
   const runtime = await officialRuntime();
   await runtime.writeEvents(paths.dbPath, [{ id: "queued-run", type: "run.created", threadId, occurredAt: conversation.threads[0]!.updatedAt,
     payload: { id: "queued", threadId, ordinal: 1, providerInstanceId: "codex", modelSelection: { instanceId: "codex", model: "gpt-test" },

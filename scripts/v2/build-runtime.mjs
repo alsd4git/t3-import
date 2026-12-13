@@ -31,7 +31,10 @@ const result = await build({
   platform: "node", target: "node22.21", format: "esm", bundle: true,
   external: [profile.effectPackage, `${profile.effectPackage}/*`],
   alias: { effect: profile.effectPackage }, write: false, metafile: true,
-  define: { __T3_REFERENCE__: JSON.stringify(commit) },
+  define: {
+    __T3_REFERENCE__: JSON.stringify(commit),
+    __T3_REQUIRES_DIGEST__: JSON.stringify(profile.migration >= 130),
+  },
   absWorkingDir: root,
   nodePaths: [resolve(root, "scripts/v2/dependencies/node_modules")],
   banner: { js: `// Generated from T3 Code v${release}, commit ${commit}. MIT. See LICENSE.\nimport { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);` },

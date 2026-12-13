@@ -144,7 +144,9 @@ export function validateTargetDatabase(db: Database.Database): SchemaInfo {
     const searchTable = "orchestration_v2_message_search";
     const hasSearch = names.has(searchTable);
     const searchTables = Object.keys(required).filter((table) => table === searchTable || table.startsWith(`${searchTable}_`));
-    const searchTriggers = ["insert", "update", "delete"].map((suffix) => `${searchTable}_${suffix}`);
+    const searchTriggerSuffixes = ["insert", "update", "delete"];
+    if (migration >= 130) searchTriggerSuffixes.push("thread_exclude", "thread_include");
+    const searchTriggers = searchTriggerSuffixes.map((suffix) => `${searchTable}_${suffix}`);
     if (migration >= 69) {
       const triggers = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>).map((row) => row.name));
       if ((!hasSearch && (searchTables.some((table) => names.has(table)) || searchTriggers.some((trigger) => triggers.has(trigger))))

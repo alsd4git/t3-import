@@ -48,10 +48,16 @@ it.each([
   { source: 96, migration: 102, directory: "t3-v0111" },
   { source: 102, migration: 117, directory: "t3-v0112" },
   { source: 117, migration: 119, directory: "t3-v0113" },
+  { source: 119, migration: 130, directory: "t3-v0114" },
+  { source: 130, migration: 133, directory: "t3-v0115" },
+  { source: 133, migration: 135, directory: "t3-v0116" },
 ])("upgrades populated schema $source to $migration and preserves searchable history through sync", async ({ source, migration, directory }) => {
   const paths = createTarget(root, source);
   const conversation = canonicalConversation(root);
   conversation.threads[0]!.turns[0]!.assistant[0]!.text = citation;
+  if (migration === 135) {
+    conversation.threads[0]!.turns[0]!.user.text = String.raw`Inspect [posts.\$postId\_x.tsx](https://example.test/source)`;
+  }
   await importConversations([{ conversation, resume: true }], paths, { dryRun: false, resume: true });
   const before = new Database(paths.dbPath);
   const messages = before.prepare("SELECT message_id,payload_json FROM orchestration_v2_projection_messages ORDER BY message_id").all();
@@ -71,6 +77,12 @@ it.each([
     expect(db.prepare("SELECT message_id,payload_json FROM orchestration_v2_projection_messages ORDER BY message_id").all()).toEqual(messages);
     expect(db.prepare("SELECT * FROM orchestration_events ORDER BY sequence").all()).toEqual(events);
     verifySearch(db);
+    if (migration === 135) {
+      expect(db.prepare("SELECT search_text FROM orchestration_v2_projection_messages WHERE role='user'").get())
+        .toEqual({ search_text: "Inspect posts.$postId_x.tsx" });
+      expect(db.prepare("SELECT COUNT(*) n FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH ?")
+        .get('"posts.$postId_x.tsx"')).toEqual({ n: 1 });
+    }
     if (migration >= 96) {
       verifyCounts(db);
       db.prepare("UPDATE projection_projects SET has_custom_title=1").run();

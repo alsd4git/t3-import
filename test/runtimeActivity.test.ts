@@ -20,7 +20,7 @@ function mutate(dbPath: string, operation: (db: Database.Database) => void) {
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("inspectRuntimeActivity", () => {
-  it.each([40, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119])("reports an idle V%i fixture", (migration) => {
+  it.each([40, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135])("reports an idle V%i fixture", (migration) => {
     const paths = target(migration);
     const result = inspectRuntimeActivity(paths);
     expect(result.status).toBe("idle");
@@ -88,6 +88,25 @@ describe("inspectRuntimeActivity", () => {
       db.prepare("INSERT INTO scheduled_task_webhook_pending (delivery_id,task_id,coalesce_key,due_at,task_json,request_json,delivery_ids_json) VALUES ('delivery-1','future','key',0,'{}','{}','[]')").run();
     });
     expect(inspectRuntimeActivity(paths)).toMatchObject({ status: "busy", counts: { scheduler_due_tasks: 1, pending_webhook_deliveries: 1 } });
+  });
+
+  it("counts settle scripts and scheduled outcomes waiting for recovery", () => {
+    const paths = target(135);
+    const idle = inspectRuntimeActivity(paths);
+    mutate(paths.dbPath, (db) => {
+      db.prepare("INSERT INTO pending_settle_scripts VALUES ('t','2026-01-01')").run();
+      db.prepare(`
+        INSERT INTO scheduled_tasks (
+          task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
+          model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+          created_at, updated_at, last_run_at, last_run_status, run_count, pending_outcome_thread_id, pending_outcome_message_id
+        ) VALUES ('task','Task','prompt',0,'{}','project','{}','{}','full-access','default','user','manual',
+          '2026-01-01','2026-01-01','2026-01-01','succeeded',1,'t','message')
+      `).run();
+    });
+    const busy = inspectRuntimeActivity(paths);
+    expect(busy).toMatchObject({ status: "busy", counts: { v2_pending_recovery_work: 2 } });
+    expect(busy.fingerprint).not.toBe(idle.fingerprint);
   });
 
   it("changes the fingerprint when a completed run appears during shutdown", () => {

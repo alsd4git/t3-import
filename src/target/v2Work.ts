@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { targetMigration } from "./schema.js";
 
 /** Matches T3 0.1.5 ProjectionStore.getOpenRemoteDelegatedTasks, including owed stops. */
 export function openRemoteDelegatedTasks(db: Database.Database, threadId?: string): Array<{ threadId: string; taskId: string }> {
@@ -34,4 +35,18 @@ export function pendingDelegatedRunDeliveries(db: Database.Database, threadId?: 
     FROM orchestration_v2_projection_runs
     WHERE json_type(payload_json,'$.delegatedCompletion.delivery')='object'${threadId === undefined ? "" : " AND thread_id=?"}`)
     .all(...(threadId === undefined ? [] : [threadId])) as Array<{ threadId: string; runId: string }>;
+}
+
+/** Durable work that T3 resumes after restart (migrations 126 and 129). */
+export function pendingRecoveryWork(db: Database.Database, threadId?: string): Array<{ threadId: string; key: string }> {
+  if (targetMigration(db) < 130) return [];
+  return db.prepare(`
+    SELECT threadId, key FROM (
+      SELECT thread_id threadId, 'settle-script:' || settled_at key FROM pending_settle_scripts
+      UNION ALL
+      SELECT pending_outcome_thread_id threadId, 'scheduled-outcome:' || task_id || ':' || pending_outcome_message_id key
+      FROM scheduled_tasks
+      WHERE pending_outcome_message_id IS NOT NULL AND last_run_at IS NOT NULL
+    )${threadId === undefined ? "" : " WHERE threadId=?"}
+  `).all(...(threadId === undefined ? [] : [threadId])) as Array<{ threadId: string; key: string }>;
 }

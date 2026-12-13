@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.16-alsd.1
+
+- Support T3 Code 0.1.14, 0.1.15 and 0.1.16 (schemas 130, 133 and 135) with pinned persistence runtimes.
+- Validate the new message search triggers for archived, deleted and departed threads.
+- Treat queued settle scripts and scheduled run outcomes as unfinished T3 work.
+
 ## 0.1.13-alsd.2
 
 - Update Zod and the test toolchain to address dependency advisories.

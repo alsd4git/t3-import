@@ -1,8 +1,16 @@
 # T3 compatibility validation
 
-The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117 and 119 explicitly. A supported number
+The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133 and 135 explicitly. A supported number
 must also pass integrity and required-column checks. This is not a promise that
 every future T3 commit retaining the same migration number will remain compatible.
+
+## T3 0.1.14–0.1.16 / migrations 130, 133 and 135
+
+Each stable schema uses its matching upstream persistence runtime and Effect 4.2.0.
+Migration 130 rebuilds message search and excludes archived, deleted and departed
+threads. Migration 133 removes unserved inline images from retained tool output.
+Migration 134 reindexes escaped link labels, and 135 adds scheduled task gate scripts.
+T3 applies the database upgrades before the importer can write to these schemas.
 
 ## T3 0.1.13 / migration 119
 

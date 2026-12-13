@@ -15,6 +15,8 @@ import { runMigrations } from "../../artifacts/t3-v010/apps/server/src/persisten
 import * as LegacyImport from "../../artifacts/t3-v010/apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 
 export const reference = __T3_REFERENCE__;
+// Newer ProjectionStore layers acquire Digest during initialization.
+const digest = __T3_REQUIRES_DIGEST__ ? (await import("effect/crypto/Digest")).layerWebCrypto : Layer.empty;
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 export function validateEvents(events) {
   for (const event of events) if (event.aggregateKind !== "project") decodeEvent(event);
@@ -24,7 +26,7 @@ function layers(filename) {
   const sql = NodeSqliteClient.layer({ filename });
   const appStore = ApplicationStore.layer.pipe(Layer.provide(sql));
   const store = EventStore.layerFromOrchestrationEventStore.pipe(Layer.provide(appStore));
-  const projections = ProjectionStore.layer.pipe(Layer.provide(sql));
+  const projections = ProjectionStore.layer.pipe(Layer.provide(digest), Layer.provide(sql));
   const sink = EventSink.layer.pipe(Layer.provide(Layer.mergeAll(store, projections, sql)));
   const legacy = LegacyImport.layer.pipe(Layer.provide(Layer.mergeAll(sink, sql)));
   return Layer.mergeAll(sink, legacy, appStore, ProjectStore.layer.pipe(Layer.provide(sql)), sql);
