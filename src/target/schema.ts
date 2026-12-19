@@ -139,23 +139,32 @@ export function validateTargetDatabase(db: Database.Database): SchemaInfo {
     const recorded = db.prepare("SELECT migration_id id, name FROM effect_sql_migrations WHERE migration_id >= 55").all() as Array<{ id: number; name: string }>;
     if (recorded.length !== expected.size || recorded.some((row) => expected.get(row.id) !== row.name)) throw compatibilityError(`T3 V2 migration history does not match the pinned ${profile.release} release.`);
     const required = JSON.parse(readFileSync(new URL(`../../vendor/${profile.directory}/schema-columns.json`, import.meta.url), "utf8")) as Record<string, string[]>;
-    // Migration 69 deliberately succeeds without FTS5 on older SQLite builds.
+    // Migrations 69 and 163 allow SQLite builds without the required FTS5 options.
     // A present index must retain its shadow tables and maintenance triggers.
-    const searchTable = "orchestration_v2_message_search";
-    const hasSearch = names.has(searchTable);
-    const searchTables = Object.keys(required).filter((table) => table === searchTable || table.startsWith(`${searchTable}_`));
+    const searchIndexes = ["orchestration_v2_message_search", "orchestration_v2_message_cjk_search"];
+    const optionalTables = new Set<string>();
     const searchTriggerSuffixes = ["insert", "update", "delete"];
     if (migration >= 130) searchTriggerSuffixes.push("thread_exclude", "thread_include");
-    const searchTriggers = searchTriggerSuffixes.map((suffix) => `${searchTable}_${suffix}`);
     if (migration >= 69) {
       const triggers = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>).map((row) => row.name));
-      if ((!hasSearch && (searchTables.some((table) => names.has(table)) || searchTriggers.some((trigger) => triggers.has(trigger))))
-        || (hasSearch && searchTriggers.some((trigger) => !triggers.has(trigger)))) {
-        throw compatibilityError("Incomplete T3 message search index; repair it with T3 before importing.");
+      for (const index of searchIndexes) {
+        if (!(index in required)) continue;
+        const indexTables = Object.keys(required).filter((table) => table === index || table.startsWith(`${index}_`));
+        const indexTriggers = searchTriggerSuffixes.map((suffix) => `${index}_${suffix}`);
+        if (names.has(index)) {
+          if (indexTriggers.some((trigger) => !triggers.has(trigger))) {
+            throw compatibilityError("Incomplete T3 message search index; repair it with T3 before importing.");
+          }
+        } else {
+          if (indexTables.some((table) => names.has(table)) || indexTriggers.some((trigger) => triggers.has(trigger))) {
+            throw compatibilityError("Incomplete T3 message search index; repair it with T3 before importing.");
+          }
+          for (const table of indexTables) optionalTables.add(table);
+        }
       }
     }
     for (const [table, columns] of Object.entries(required)) {
-      if (!hasSearch && searchTables.includes(table)) continue;
+      if (optionalTables.has(table)) continue;
       const available = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name));
       for (const column of columns) if (!available.has(column)) throw compatibilityError(`Unsupported T3 V2 schema: ${table}.${column} is missing.`);
     }

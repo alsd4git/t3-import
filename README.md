@@ -37,10 +37,10 @@ t3-import --version
 For a pinned GitHub release without the npm registry:
 
 ```sh
-npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.16-alsd.1/alsdd-t3-import-0.1.16-alsd.1.tgz
+npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.17-alsd.1/alsdd-t3-import-0.1.17-alsd.1.tgz
 ```
 
-Versions follow `<T3 version>-alsd.<revision>`. `0.1.16-alsd.1` targets T3 0.1.16
+Versions follow `<T3 version>-alsd.<revision>`. `0.1.17-alsd.1` targets T3 0.1.17
 and retains the earlier compatibility shown below. npm installs the default
 `latest` channel; no `@next` suffix is required.
 
@@ -68,6 +68,7 @@ install-script behavior still applies.
 | T3 0.1.14 / Orchestrator V2 | 130 | Codex, Claude Code, OpenCode |
 | T3 0.1.15 / Orchestrator V2 | 133 | Codex, Claude Code, OpenCode |
 | T3 0.1.16 / Orchestrator V2 | 135 | Codex, Claude Code, OpenCode |
+| T3 0.1.17 / Orchestrator V2 | 164 | Codex, Claude Code, OpenCode |
 
 Use **Node.js 22.21.1+ or 24+**. Unknown schemas, including intermediate V2
 migrations, are refused. T3 owns database upgrades; the importer never migrates

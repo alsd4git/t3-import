@@ -1,6 +1,6 @@
 {
   "name": "@alsdd/t3-import",
-  "version": "0.1.16-alsd.1",
+  "version": "0.1.17-alsd.1",
   "description": "Import and sync Codex, Claude Code, and OpenCode conversations into T3 Code",
   "keywords": [
     "t3code",
@@ -48,6 +48,7 @@
     "vendor/t3-v0114",
     "vendor/t3-v0115",
     "vendor/t3-v0116",
+    "vendor/t3-v0117",
     "README.md",
     "CHANGELOG.md",
     "assets/fork-demo.png",

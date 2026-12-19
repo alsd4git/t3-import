@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17-alsd.1
+
+- Support T3 Code 0.1.17 (schema 164) with its pinned persistence runtime.
+- Validate the optional CJK search index and block writes to threads with pending handoffs.
+
 ## 0.1.16-alsd.1
 
 - Support T3 Code 0.1.14, 0.1.15 and 0.1.16 (schemas 130, 133 and 135) with pinned persistence runtimes.

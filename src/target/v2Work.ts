@@ -37,9 +37,19 @@ export function pendingDelegatedRunDeliveries(db: Database.Database, threadId?: 
     .all(...(threadId === undefined ? [] : [threadId])) as Array<{ threadId: string; runId: string }>;
 }
 
-/** Durable work that T3 resumes after restart (migrations 126 and 129). */
+/** Durable work that T3 resumes after restart. */
 export function pendingRecoveryWork(db: Database.Database, threadId?: string): Array<{ threadId: string; key: string }> {
-  if (targetMigration(db) < 130) return [];
+  const migration = targetMigration(db);
+  if (migration < 130) return [];
+  // Match T3's startup recovery predicate for thread handoffs.
+  const handoffs = migration >= 164 ? `
+      UNION ALL
+      SELECT thread_id threadId, 'handoff:' || updated_at key
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND archived_at IS NULL
+        AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.handoff.state') END)
+          IN ('pending', 'departing')
+    ` : "";
   return db.prepare(`
     SELECT threadId, key FROM (
       SELECT thread_id threadId, 'settle-script:' || settled_at key FROM pending_settle_scripts
@@ -47,6 +57,7 @@ export function pendingRecoveryWork(db: Database.Database, threadId?: string): A
       SELECT pending_outcome_thread_id threadId, 'scheduled-outcome:' || task_id || ':' || pending_outcome_message_id key
       FROM scheduled_tasks
       WHERE pending_outcome_message_id IS NOT NULL AND last_run_at IS NOT NULL
+      ${handoffs}
     )${threadId === undefined ? "" : " WHERE threadId=?"}
   `).all(...(threadId === undefined ? [] : [threadId])) as Array<{ threadId: string; key: string }>;
 }

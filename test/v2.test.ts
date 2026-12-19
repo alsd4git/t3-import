@@ -9,6 +9,7 @@ import { inspectConversationSync, syncConversations } from "../src/target/sync.j
 import { resolveTargetPaths } from "../src/target/config.js";
 import { replaceConversations } from "../src/target/replace.js";
 import { syncAllLinkedConversations } from "../src/target/syncAll.js";
+import { inspectRuntimeActivity } from "../src/target/runtimeActivity.js";
 import type { CanonicalConversation, SourceName } from "../src/core/types.js";
 
 describe.each([
@@ -29,6 +30,7 @@ describe.each([
   { migration: 130, release: "0.1.14", directory: "t3-v0114" },
   { migration: 133, release: "0.1.15", directory: "t3-v0115" },
   { migration: 135, release: "0.1.16", directory: "t3-v0116" },
+  { migration: 164, release: "0.1.17", directory: "t3-v0117" },
 ])("T3 $release / V2 migration $migration", ({ migration, directory }) => {
 let root: string;
 let ledger: string | undefined;
@@ -314,6 +316,16 @@ it("refuses pending legacy hydration and queued V2 runs", async () => {
       expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "target-busy", selectable: false });
       await expect(replaceConversations([{ conversation }], paths, { dryRun: false })).rejects.toMatchObject({ exitCode: 4 });
       recovery.prepare("DELETE FROM pending_settle_scripts WHERE thread_id=?").run(threadId);
+      if (migration === 164) {
+        const updateHandoff = recovery.prepare("UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json, '$.handoff', json(?)) WHERE thread_id=?");
+        for (const state of ["pending", "departing"]) {
+          updateHandoff.run(JSON.stringify({ state }), threadId);
+          expect(inspectRuntimeActivity(paths)).toMatchObject({ status: "busy", counts: { v2_pending_recovery_work: 1 } });
+          expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "target-busy" });
+          await expect(replaceConversations([{ conversation }], paths, { dryRun: false })).rejects.toMatchObject({ exitCode: 4 });
+        }
+        recovery.prepare("UPDATE orchestration_v2_projection_threads SET payload_json=json_remove(payload_json, '$.handoff') WHERE thread_id=?").run(threadId);
+      }
     } finally { recovery.close(); }
   }
   const runtime = await officialRuntime();

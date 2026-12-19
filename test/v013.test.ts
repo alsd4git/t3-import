@@ -9,7 +9,7 @@ import { syncConversations } from "../src/target/sync.js";
 import { replaceConversations } from "../src/target/replace.js";
 import { validateTargetDatabase } from "../src/target/schema.js";
 
-describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135])("message search at migration %i", (migration) => {
+describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135, 164])("message search at migration %i", (migration) => {
 let root: string;
 let previousLedger: string | undefined;
 beforeEach(() => {
@@ -64,12 +64,17 @@ it("indexes imported, synchronized and replaced messages through official trigge
 it("imports without the optional FTS extension", async () => {
   const paths = createTarget(root, migration);
   const db = new Database(paths.dbPath);
-  db.exec(`DROP TRIGGER orchestration_v2_message_search_insert;
-    DROP TRIGGER orchestration_v2_message_search_update;
-    DROP TRIGGER orchestration_v2_message_search_delete;
-    DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude;
-    DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include;
-    DROP TABLE orchestration_v2_message_search`);
+  const indexes = migration === 164
+    ? ["orchestration_v2_message_search", "orchestration_v2_message_cjk_search"]
+    : ["orchestration_v2_message_search"];
+  for (const index of indexes) {
+    db.exec(`DROP TRIGGER ${index}_insert;
+      DROP TRIGGER ${index}_update;
+      DROP TRIGGER ${index}_delete;
+      DROP TRIGGER IF EXISTS ${index}_thread_exclude;
+      DROP TRIGGER IF EXISTS ${index}_thread_include;
+      DROP TABLE ${index}`);
+  }
   expect(validateTargetDatabase(db).migration).toBe(migration);
   db.close();
   expect((await importConversations([{ conversation: canonicalConversation(root), resume: true }], paths, { dryRun: false, resume: true })).status).toBe("imported");
@@ -79,7 +84,8 @@ it("refuses an incomplete FTS extension before writing", async () => {
   const paths = createTarget(root, migration);
   const db = new Database(paths.dbPath);
   const trigger = migration >= 130 ? "thread_exclude" : "update";
-  db.exec(`DROP TRIGGER orchestration_v2_message_search_${trigger}`);
+  const index = migration === 164 ? "orchestration_v2_message_cjk_search" : "orchestration_v2_message_search";
+  db.exec(`DROP TRIGGER ${index}_${trigger}`);
   db.close();
   const before = readFileSync(paths.dbPath);
   await expect(importConversations([{ conversation: canonicalConversation(root), resume: true }], paths, { dryRun: false, resume: true })).rejects.toMatchObject({ exitCode: 3, message: expect.stringContaining("Incomplete T3 message search index") });

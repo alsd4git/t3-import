@@ -20,7 +20,7 @@ function mutate(dbPath: string, operation: (db: Database.Database) => void) {
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("inspectRuntimeActivity", () => {
-  it.each([40, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135])("reports an idle V%i fixture", (migration) => {
+  it.each([40, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135, 164])("reports an idle V%i fixture", (migration) => {
     const paths = target(migration);
     const result = inspectRuntimeActivity(paths);
     expect(result.status).toBe("idle");
@@ -90,8 +90,8 @@ describe("inspectRuntimeActivity", () => {
     expect(inspectRuntimeActivity(paths)).toMatchObject({ status: "busy", counts: { scheduler_due_tasks: 1, pending_webhook_deliveries: 1 } });
   });
 
-  it("counts settle scripts and scheduled outcomes waiting for recovery", () => {
-    const paths = target(135);
+  it.each([135, 164])("counts settle scripts and scheduled outcomes waiting for recovery at migration %i", (migration) => {
+    const paths = target(migration);
     const idle = inspectRuntimeActivity(paths);
     mutate(paths.dbPath, (db) => {
       db.prepare("INSERT INTO pending_settle_scripts VALUES ('t','2026-01-01')").run();
