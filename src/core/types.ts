@@ -134,6 +134,10 @@ export interface ImportItemResult {
   resumable: boolean;
   warnings: string[];
   sequence?: { first: number; last: number };
+  sourceTitleMarker?: {
+    title: string;
+    status: "planned" | "unchanged" | "renamed" | "unconfirmed";
+  };
 }
 
 export interface ImportRunResult {

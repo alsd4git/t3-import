@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -89,9 +89,13 @@ it("holds one WAL read snapshot while T3 commits new data", () => {
 });
 
 function cli(home: string, ...args: string[]) {
+  return cliWithCodex(home, join(root, "missing-codex.exe"), ...args);
+}
+
+function cliWithCodex(home: string, codexBin: string, ...args: string[]) {
   return spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--t3-home", home, "--no-cache-reset", "--json", ...args], {
     cwd: process.cwd(), encoding: "utf8", timeout: 20_000,
-    env: { ...process.env, CODEX_HOME: join(root, "codex"), CLAUDE_CONFIG_DIR: join(root, "claude"), OPENCODE_DB: join(root, "opencode", "missing.db"), CODEX_BIN: join(root, "missing-codex.exe") },
+    env: { ...process.env, CODEX_HOME: join(root, "codex"), CLAUDE_CONFIG_DIR: join(root, "claude"), OPENCODE_DB: join(root, "opencode", "missing.db"), CODEX_BIN: codexBin },
   });
 }
 const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -106,6 +110,69 @@ function rollout(turns: number): string {
   );
   return rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
 }
+
+it("marks only successfully imported Codex source titles through the native operation", () => {
+  const home = join(root, "t3");
+  const paths = createTarget(home, 164);
+  const sessions = join(root, "codex", "sessions");
+  mkdirSync(sessions, { recursive: true });
+  const source = join(sessions, "fixture.jsonl");
+  const nameFile = join(root, "codex-name.txt");
+  const title = "🌱 · Existing title · ☀️ medium";
+  writeFileSync(source, rollout(1));
+  writeFileSync(nameFile, title);
+  const script = join(root, "fake-codex.mjs");
+  writeFileSync(script, `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+const nameFile = ${JSON.stringify(nameFile)};
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) continue;
+  const thread = { id: ${JSON.stringify(sessionId)}, cwd: ${JSON.stringify(root)}, path: ${JSON.stringify(source)},
+    name: readFileSync(nameFile, "utf8"), status: { type: "notLoaded" }, source: "cli" };
+  if (method === "thread/name/set") {
+    const db = new DatabaseSync(${JSON.stringify(paths.dbPath)}, { readOnly: true });
+    const target = db.prepare("SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=?").get(thread.id);
+    db.close();
+    if (params.threadId !== thread.id || target?.title !== thread.name) {
+      process.stdout.write(JSON.stringify({ id, error: "Unexpected rename before import" }) + "\\n");
+      continue;
+    }
+    writeFileSync(nameFile, params.name);
+  }
+  const result = method === "thread/list" ? { data: [thread] } : method === "thread/read" ? { thread } : {};
+  process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+}
+`);
+  const codexBin = process.platform === "win32" ? join(root, "fake-codex.cmd") : script;
+  if (process.platform === "win32") writeFileSync(codexBin, '@echo off\r\nnode "%~dp0fake-codex.mjs" %*\r\n');
+  else chmodSync(script, 0o755);
+  const selection = ["--source", "codex", "--workspace", root, "--thread", sessionId, "--non-interactive"];
+  const args = ["import", ...selection, "--mark-source-title"];
+  const proposed = `[T3] ${title}`;
+  const preview = cliWithCodex(home, codexBin, ...args, "--dry-run");
+  expect(preview.status, preview.stderr).toBe(0);
+  expect(JSON.parse(preview.stdout).results[0].sourceTitleMarker).toEqual({ title: proposed, status: "planned" });
+  expect(readFileSync(nameFile, "utf8")).toBe(title);
+  writeFileSync(paths.runtimeStatePath, JSON.stringify({ pid: process.pid }));
+  const blocked = cliWithCodex(home, codexBin, ...args, "--yes");
+  expect(blocked.status).toBe(4);
+  expect(readFileSync(nameFile, "utf8")).toBe(title);
+  rmSync(paths.runtimeStatePath);
+  const imported = cliWithCodex(home, codexBin, ...args, "--yes");
+  expect(imported.status, imported.stderr).toBe(0);
+  expect(JSON.parse(imported.stdout).results[0]).toMatchObject({ title, sourceTitleMarker: { title: proposed, status: "renamed" } });
+  expect(readFileSync(nameFile, "utf8")).toBe(proposed);
+  const repeated = cliWithCodex(home, codexBin, ...args, "--yes");
+  expect(repeated.status, repeated.stderr).toBe(0);
+  expect(JSON.parse(repeated.stdout).results[0]).toMatchObject({ status: "already-imported" });
+  expect(readFileSync(nameFile, "utf8")).toBe(proposed);
+  const sync = cliWithCodex(home, codexBin, "sync", ...selection, "--yes");
+  expect(sync.status, sync.stderr).toBe(0);
+  expect(JSON.parse(sync.stdout).results[0]).toMatchObject({ status: "up-to-date", titleAction: "unchanged" });
+}, 60_000);
 
 it.each(["import", "sync", "replace"])("CLI %s --dry-run needs no --yes and never pauses a live runtime", (command) => {
   const home = join(root, "t3");

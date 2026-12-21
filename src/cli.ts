@@ -15,6 +15,7 @@ import { sourceNames } from "./core/providers.js";
 import { inspectLinkedThreads } from "./target/reconciliation.js";
 import { prepareTitlePlan } from "./target/titlePlan.js";
 import { disposeSourceAdapters, sourceAdapter } from "./sources/index.js";
+import { markCodexImportTitles, previewCodexImportTitles } from "./sources/codexTitle.js";
 import { resolveTargetPaths, type TargetOverrides } from "./target/config.js";
 import { IMPORTER_VERSION, importConversations } from "./target/importer.js";
 import { openTargetReadSnapshot, validateTargetDatabase } from "./target/schema.js";
@@ -275,8 +276,12 @@ program.command("import")
   .option("--yes")
   .option("--non-interactive")
   .option("--no-resume")
-  .action(async (options: { source?: string; workspace?: string; targetProject?: string; noProject?: boolean; thread: string[]; all?: boolean; since?: string; includeIncomplete?: boolean; dryRun?: boolean; yes?: boolean; nonInteractive?: boolean; resume: boolean }) => {
+  .option("--mark-source-title", "prefix successfully imported Codex source titles with [T3]")
+  .action(async (options: { source?: string; workspace?: string; targetProject?: string; noProject?: boolean; thread: string[]; all?: boolean; since?: string; includeIncomplete?: boolean; dryRun?: boolean; yes?: boolean; nonInteractive?: boolean; resume: boolean; markSourceTitle?: boolean }) => {
     validateDestinationOptions(options);
+    if (options.markSourceTitle && (options.source !== "codex" || !options.workspace || (!options.all && !options.thread.length) || !options.resume || options.includeIncomplete)) {
+      throw usageError("--mark-source-title requires an explicit resumable Codex import and cannot be combined with --include-incomplete.");
+    }
     if ((options.targetProject || options.noProject) && (!options.source || !options.workspace || (!options.all && !options.thread.length))) throw usageError("Destination selection requires --source, --workspace, and --thread or --all; it is not available through the TUI yet.");
     if (!options.source || !options.workspace || (!options.all && options.thread.length === 0)) {
       if (options.dryRun) throw usageError("Dry-run import requires --source, --workspace, and either --thread or --all.");
@@ -298,7 +303,7 @@ program.command("import")
     if (options.all && options.thread.length) throw usageError("--all and --thread are mutually exclusive.");
     if (!options.dryRun && !options.yes) {
       if (!process.stdout.isTTY || options.nonInteractive || isJson()) throw usageError("Non-interactive imports require --yes.");
-      if (!await confirmImport(options.all ? 1 : options.thread.length)) return;
+      if (!options.markSourceTitle && !await confirmImport(options.all ? 1 : options.thread.length)) return;
     }
     const source = sourceName(options.source);
     const adapter = sourceAdapter(source);
@@ -310,9 +315,21 @@ program.command("import")
       return summary;
     });
     const loaded = await Promise.all(selected.map(async (summary) => ({ conversation: await adapter.load(summary, { workspace: options.workspace!, ...(since ? { since } : {}), ...(options.includeIncomplete !== undefined ? { includeIncomplete: options.includeIncomplete } : {}) }), resume: options.resume })));
+    if (options.markSourceTitle && !options.dryRun && !options.yes) {
+      const titles = previewCodexImportTitles(loaded);
+      if (titles.size > 0) {
+        console.log("Proposed Codex titles for newly imported, settled conversations:");
+        for (const { conversation: { summary } } of loaded) {
+          const title = titles.get(summary.id);
+          if (title) console.log(`${summary.id}: ${JSON.stringify(summary.title)} → ${JSON.stringify(title)}`);
+        }
+      }
+      if (!await confirmImport(loaded.length)) return;
+    }
     const paths = resolveTargetPaths(globalOverrides());
     await prepareRuntime(paths, Boolean(options.dryRun));
     const result: ImportRunResult = await importConversations(loaded, paths, { ...globalOverrides(), dryRun: Boolean(options.dryRun), resume: options.resume, ...(options.targetProject ? { targetProject: options.targetProject } : {}), ...(options.noProject ? { noProject: true } : {}) });
+    if (options.markSourceTitle) await markCodexImportTitles(result, loaded.map(({ conversation }) => conversation.summary));
     await attachCacheReset(result, paths, result.results.some((item) => item.status === "imported"));
     print(result);
   });

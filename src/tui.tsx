@@ -16,6 +16,7 @@ import type {
   TargetPaths,
 } from "./core/types.js";
 import { sourceAdapter } from "./sources/index.js";
+import { markCodexImportTitles, previewCodexImportTitles } from "./sources/codexTitle.js";
 import { compactThreadForImport, importConversations } from "./target/importer.js";
 import { inspectConversationSync, syncConversations } from "./target/sync.js";
 import { listProviderInstances } from "./target/config.js";
@@ -260,6 +261,7 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
   const [pendingStatuses, setPendingStatuses] = useState(0);
   const [inspectionErrors, setInspectionErrors] = useState(new Map<string, string>());
   const [preparedImports, setPreparedImports] = useState<ImportSelection[]>([]);
+  const [markSourceTitles, setMarkSourceTitles] = useState(false);
   const [preparedSync, setPreparedSync] = useState<SyncSelection[]>([]);
   const [preparedReplacements, setPreparedReplacements] = useState<ReplaceSelection[]>([]);
   const [searching, setSearching] = useState(false);
@@ -289,6 +291,7 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
     const roots = [...new Map(preparedImports.map(({ conversation }) => [canonicalPath(conversation.summary.workspace), conversation.summary.workspace])).values()];
     return roots.length === 1 ? roots[0] : undefined;
   }, [preparedImports]);
+  const sourceTitlePreview = useMemo(() => previewCodexImportTitles(preparedImports), [preparedImports]);
   const operationFor = useCallback((summary: SourceSummary): "replace" | "regular" | undefined => {
     const preview = syncPreviews.get(summary.id);
     const replacement = replacePreviews.get(summary.id);
@@ -553,7 +556,7 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
           else if (preview?.status === "new" && mode === "auto") imports.push({ conversation, resume: true });
           else if (preview?.status === "syncable") syncs.push({ conversation });
         }
-        setPreparedImports(imports); setPreparedSync(syncs); setPreparedReplacements(replacements);
+        setPreparedImports(imports); setPreparedSync(syncs); setPreparedReplacements(replacements); setMarkSourceTitles(false);
         if (imports.length > 0) {
           setDestinationOptions({});
           navigate(!initialProvider && providers.length > 1 ? "provider" : "destination");
@@ -561,12 +564,19 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
         return;
       }
     }
+    if (screen === "review" && input === "m" && sourceTitlePreview.size > 0) {
+      setMarkSourceTitles((enabled) => !enabled);
+      return;
+    }
     if (screen === "review" && key.return) {
       setScreen("running");
       const run = async () => {
         const imported = preparedImports.length
           ? await importConversations(preparedImports, paths, { dryRun: false, resume: true, ...(provider ? { providerInstance: provider } : {}), ...destinationOptions })
           : undefined;
+        if (imported && markSourceTitles) {
+          await markCodexImportTitles(imported, preparedImports.map(({ conversation }) => conversation.summary));
+        }
         const synced = preparedSync.length
           ? await syncConversations(preparedSync, paths, { dryRun: false, allowProjectionBacklog: Boolean(imported?.results.some((item) => item.status === "imported")) })
           : undefined;
@@ -673,12 +683,16 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
           <Text>Imported turns: {importPreview.turns} · added turns: {syncPreview.turns} · adopted turns: {syncPreview.adopted}</Text>
           <Text>Messages: {importPreview.messages} · activities: {importPreview.activities} · attachments: {importPreview.attachments}</Text>
           <Text>Title updates: {syncPreview.titles}</Text>
+          {sourceTitlePreview.size > 0 && <Text>Mark original Codex titles with [T3]: {markSourceTitles ? "On" : "Off"} (m to toggle)</Text>}
           {[...preparedImports, ...preparedSync].map((selection) => <Box key={selection.conversation.summary.id} flexDirection="column" marginTop={1}>
             <Text bold>{selection.conversation.summary.title}</Text>
+            {markSourceTitles && sourceTitlePreview.has(selection.conversation.summary.id)
+              ? <Text>Codex title after import: {sourceTitlePreview.get(selection.conversation.summary.id)}</Text> : null}
             {browseMode === "recent" ? <Text>Working directory: {selection.conversation.summary.workspace}</Text> : null}
             <ConversationStatusDetails preview={syncPreviews.get(selection.conversation.summary.id)} checking={false} mode={mode} review />
           </Box>)}
           {preparedImports.length ? <Text>Provider for new tasks: {provider}</Text> : null}
+          {markSourceTitles ? <Text color="yellow">Close Codex Desktop and leave the source conversations idle.</Text> : null}
           {resetCache ? <Text>T3 IndexedDB cache: back up and reset after successful changes</Text> : <Text>T3 IndexedDB cache: keep existing cache</Text>}
           <Text color="yellow">T3 must remain closed. A verified backup will be created before database changes.</Text>
           <Text bold>Press Enter to continue, Escape to go back.</Text>
@@ -688,7 +702,11 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
       {screen === "result" && (result || syncResult || replaceResult) && <>
         <Text bold color="green">Complete</Text>
         {result ? <Text>Import backup: {result.backup ?? "not needed"}</Text> : null}
-        {result?.results.map((item) => <Text key={`import:${item.threadId}`}>{item.status === "imported" ? "✓" : "•"} {item.title} — {item.status}, {item.turns} turns, {item.events} events</Text>)}
+        {result?.results.map((item) => <Box key={`import:${item.threadId}`} flexDirection="column">
+          <Text>{item.status === "imported" ? "✓" : "•"} {item.title} — {item.status}, {item.turns} turns, {item.events} events</Text>
+          {item.sourceTitleMarker ? <Text>Codex title ({item.sourceTitleMarker.status}): {item.sourceTitleMarker.title}</Text> : null}
+          {markSourceTitles ? [...new Set(item.warnings)].map((warning) => <Text key={warning} color="yellow">{warning}</Text>) : null}
+        </Box>)}
         {syncResult ? <Text>Sync backup: {syncResult.backup ?? "not needed"}</Text> : null}
         {syncResult?.results.map((item) => <Text key={`sync:${item.sourceKey}`}>{item.status === "synced" ? "✓" : "•"} {item.title} — {item.status}, {item.turnsAdded} added, {item.turnsAdopted} adopted, {item.events} events</Text>)}
         {replaceResult ? <Text>Replacement backup: {replaceResult.backup ?? "not needed"}</Text> : null}

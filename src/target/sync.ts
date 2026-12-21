@@ -16,6 +16,7 @@ import { isTerminalTurn } from "../core/types.js";
 import { checkpointForThread, legacyTurnSemanticHash, parseCheckpoint, turnSemanticHash, type ImportCheckpoint, type ImportCheckpointV2 } from "../core/checkpoint.js";
 import { canonicalPath, deterministicUuid, isObject, sha256, stringValue } from "../core/util.js";
 import { safetyError, writeError } from "../core/errors.js";
+import { withoutCodexT3Marker } from "../sources/codexTitle.js";
 import type { ProviderSelection, TargetOverrides } from "./config.js";
 import { committedTargetIntegrity, openTargetReadSnapshot, assertT3Closed, isV2Database, targetMigration, validateTargetDatabase } from "./schema.js";
 import { assertV2ThreadSettled, prepareV2Write, v2ProviderThreads, v2SourceConflict, v2Thread, v2ThreadWorkWarning } from "./v2.js";
@@ -657,7 +658,8 @@ function buildPlan(db: Database.Database, paths: TargetPaths, conversation: Cano
   const baselineTitle = record.sourceTitle || stringValue(createEvent(events)?.payload.title) || thread.title;
   let titleAction: SyncItemResult["titleAction"] = "unchanged";
   const warnings = [...thread.warnings];
-  if (thread.title !== baselineTitle) {
+  const markerOnly = thread.source === "codex" && withoutCodexT3Marker(thread.title) === withoutCodexT3Marker(baselineTitle);
+  if (thread.title !== baselineTitle && !markerOnly) {
     if (t3Title === baselineTitle) titleAction = "updated";
     else if (t3Title !== thread.title) {
       titleAction = "preserved-local";

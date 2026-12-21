@@ -146,9 +146,13 @@ export class CodexAppServerSession {
     return output;
   }
 
-  async read(threadId: string): Promise<Record<string, unknown> | null> {
-    const result = await this.client.request("thread/read", { threadId, includeTurns: true }, 12_000);
+  async read(threadId: string, includeTurns = true): Promise<Record<string, unknown> | null> {
+    const result = await this.client.request("thread/read", { threadId, includeTurns }, 12_000);
     return isObject(result) && isObject(result.thread) ? result.thread : null;
+  }
+
+  async setName(threadId: string, name: string): Promise<void> {
+    await this.client.request("thread/name/set", { threadId, name });
   }
 
   async close(): Promise<void> {

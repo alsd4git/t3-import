@@ -10,6 +10,7 @@ import type { ConversationReplacePreview, ConversationSyncPreview, TargetPaths }
 import { sourceNames } from "../src/core/providers.js";
 import { canonicalConversation, canonicalThread, createTarget } from "./helpers.js";
 import { sourceAdapter } from "../src/sources/index.js";
+import * as codexTitle from "../src/sources/codexTitle.js";
 import * as runtimeControl from "../src/target/runtimeControl.js";
 
 const paths: TargetPaths = {
@@ -329,11 +330,16 @@ describe("interactive TUI", () => {
     } finally { tui.unmount();discover.mockRestore();load.mockRestore();rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("Enter reviews an eligible highlighted conversation without requiring Space", async () => {
+  it.each([false, true])("confirms a highlighted import with Codex title marking set to %s", async (markTitle) => {
     const root = await mkdtemp(join(tmpdir(), "t3-tui-enter-"));
     const target = createTarget(join(root, "t3"), 67);const conversation = canonicalConversation(root);
     const adapter = sourceAdapter("codex");const discover = vi.spyOn(adapter, "discover").mockResolvedValue([conversation.summary]);
     const load = vi.spyOn(adapter, "load").mockResolvedValue(conversation);
+    vi.stubEnv("T3_IMPORT_DATA_DIR", join(root, "ledger"));
+    const mark = vi.spyOn(codexTitle, "markCodexImportTitles").mockImplementation(async (result) => {
+      expect(result.results[0]?.status).toBe("imported");
+      result.results[0]!.sourceTitleMarker = { status: "renamed", title: `[T3] ${conversation.summary.title}` };
+    });
     const tui = render(<ImportTui paths={target} initialSource="codex" initialWorkspace={root} />);
     try {
       await waitForFrame(tui, "New: 1");expect(tui.lastFrame()).toContain("Selected: 0");
@@ -341,10 +347,29 @@ describe("interactive TUI", () => {
       await waitForFrame(tui, "Create or use the workspace project (default)");
       tui.stdin.write("\r");const frame = await waitForFrame(tui, "Review changes");
       expect(frame).toContain("New tasks: 1");
+      expect(frame).toContain("Mark original Codex titles with [T3]: Off");
+      if (markTitle) {
+        tui.stdin.write("m");
+        const enabled = await waitForFrame(tui, `Codex title after import: [T3] ${conversation.summary.title}`);
+        expect(enabled).toContain("Mark original Codex titles with [T3]: On");
+      }
+      expect(mark).not.toHaveBeenCalled();
       const db = new Database(target.dbPath, { readonly: true });
       try { expect(db.prepare("SELECT count(*) count FROM orchestration_events").get()).toEqual({ count: 0 }); }
       finally { db.close(); }
-    } finally { tui.unmount();discover.mockRestore();load.mockRestore();rmSync(root, { recursive: true, force: true }); }
+      tui.stdin.write("\r");
+      const completed = await waitForFrame(tui, "Import backup:", 10_000);
+      if (markTitle) {
+        expect(mark).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "imported" }), [conversation.summary]);
+        expect(completed).toContain(`Codex title (renamed): [T3] ${conversation.summary.title}`);
+      } else {
+        expect(mark).not.toHaveBeenCalled();
+        expect(completed).not.toContain("Codex title (");
+      }
+    } finally {
+      tui.unmount(); discover.mockRestore(); load.mockRestore(); mark.mockRestore(); vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("offers only same-cwd projects plus No project when canonical policy allows it", async () => {

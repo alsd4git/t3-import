@@ -123,6 +123,15 @@ t3-import links --json                  # read-only identity report
 context handoffs. It does not compare transcripts, rename threads, or establish
 identity from similar titles. It can run while T3 is open, with provisional results.
 
+For an explicit resumable Codex import, add `--mark-source-title` to prefix the
+original Codex name with `[T3]` after a successful import. Preview with
+`--dry-run` and run the write with Codex Desktop closed and the source thread
+idle. The CLI uses Codex's native rename, reports its result separately, and
+leaves the imported T3 title as it was. A subsequent sync ignores changes that
+only add or remove the marker.
+In the TUI, press **m** on the import review screen to preview and enable the
+marker before confirming with **Enter**.
+
 For a title change with T3 open, `rename-plan --thread T3_THREAD_ID --title
 "New title" --json` prepares the native `t3_thread_update` MCP call and its
 expected identity/title. It does not apply the rename. See
