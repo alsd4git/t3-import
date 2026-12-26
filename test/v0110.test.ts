@@ -52,6 +52,7 @@ it.each([
   { source: 130, migration: 133, directory: "t3-v0115" },
   { source: 133, migration: 135, directory: "t3-v0116" },
   { source: 135, migration: 164, directory: "t3-v0117" },
+  { source: 164, migration: 185, directory: "t3-v0118" },
 ])("upgrades populated schema $source to $migration and preserves searchable history through sync", async ({ source, migration, directory }) => {
   const paths = createTarget(root, source);
   const conversation = canonicalConversation(root);
@@ -59,8 +60,11 @@ it.each([
   if (migration === 135) {
     conversation.threads[0]!.turns[0]!.user.text = String.raw`Inspect [posts.\$postId\_x.tsx](https://example.test/source)`;
   }
-  if (migration === 164) {
+  if (migration >= 164) {
     conversation.threads[0]!.turns[0]!.user.text = "Inspect 東京";
+  }
+  if (migration === 185) {
+    conversation.threads[0]!.turns[0]!.user.text += String.raw` escaped\_value`;
   }
   await importConversations([{ conversation, resume: true }], paths, { dryRun: false, resume: true });
   const before = new Database(paths.dbPath);
@@ -87,8 +91,12 @@ it.each([
       expect(db.prepare("SELECT COUNT(*) n FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH ?")
         .get('"posts.$postId_x.tsx"')).toEqual({ n: 1 });
     }
-    if (migration === 164) {
+    if (migration >= 164) {
       expect(db.prepare("SELECT COUNT(*) n FROM orchestration_v2_message_cjk_search WHERE orchestration_v2_message_cjk_search MATCH '東京'").get()).toEqual({ n: 1 });
+    }
+    if (migration === 185) {
+      expect(db.prepare("SELECT search_text FROM orchestration_v2_projection_messages WHERE role='user'").get())
+        .toEqual({ search_text: "Inspect 東京 escaped_value" });
     }
     if (migration >= 96) {
       verifyCounts(db);
@@ -122,7 +130,7 @@ it.each([
       expect(synced.prepare("SELECT COUNT(*) n FROM orchestration_v2_projection_messages").get()).toEqual({ n: 4 });
       verifyThreadCounts(synced);
     }
-    if (migration === 164) {
+    if (migration >= 164) {
       expect(synced.prepare("SELECT COUNT(*) n FROM orchestration_v2_message_cjk_search WHERE orchestration_v2_message_cjk_search MATCH '東京'").get()).toEqual({ n: 2 });
     }
     if (migration >= 117) {

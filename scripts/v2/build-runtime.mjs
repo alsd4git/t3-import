@@ -46,7 +46,10 @@ const result = await build({
       const [name, ...subpath] = path.slice("@t3tools/".length).split("/");
       const dir = resolve(source, "packages", name);
       const manifest = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf8"));
-      const entry = manifest.exports[subpath.length ? `./${subpath.join("/")}` : "."];
+      // The runtime entry imports the V2 event schema. T3 0.1.18 removed
+      // the contracts barrel and exposes the schema through its subpath.
+      const entry = manifest.exports[subpath.length ? `./${subpath.join("/")}` : "."]
+        ?? (path === "@t3tools/contracts" ? manifest.exports["./orchestrationV2"] : undefined);
       const target = typeof entry === "string" ? entry : entry?.import ?? entry?.default;
       if (!target) throw new Error(`No pinned export: ${path}`);
       return { path: resolve(dir, target) };

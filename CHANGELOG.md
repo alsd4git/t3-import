@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18-alsd.1
+
+- Support T3 Code 0.1.18 (schema 185) with its pinned persistence runtime and Effect 4.2.2.
+- Validate upgrades from schema 164 and preserve CJK and escaped-text search through sync.
+- Add opt-in `[T3]` marking of the original Codex title after import in the CLI and TUI.
+
 ## 0.1.17-alsd.1
 
 - Support T3 Code 0.1.17 (schema 164) with its pinned persistence runtime.

@@ -1,8 +1,15 @@
 # T3 compatibility validation
 
-The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135 and 164 explicitly. A supported number
+The importer supports V1 database migrations 40–54 and T3 V2 migrations 62, 67, 69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135, 164 and 185 explicitly. A supported number
 must also pass integrity and required-column checks. This is not a promise that
 every future T3 commit retaining the same migration number will remain compatible.
+
+## T3 0.1.18 / migration 185
+
+The pinned runtime uses Effect 4.2.2. Migrations 165–185 update timeline and
+recovery indexes, add provider update metadata, and revise the message search
+triggers and escaped text indexing. Validation upgrades a populated schema 164
+and checks that import and sync preserve searchable history.
 
 ## T3 0.1.17 / migration 164
 

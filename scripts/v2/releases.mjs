@@ -17,4 +17,5 @@ export const releases = {
   "0.1.15": { directory: "t3-v0115", migration: 133, commit: "4a68c84103da3859d8b363a009216590b1b795ed", archiveSha256: "276f7bcde06a0e280262a8639f0844e3fa0a681304fe959ca5358c1b1303d8e0", effect: "4.2.0", effectPackage: "effect-v0114" },
   "0.1.16": { directory: "t3-v0116", migration: 135, commit: "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff", archiveSha256: "2f37bc80bb622dceaf0969b0f150ad7d9bdec2526b61572f5c9191f47edc2f13", effect: "4.2.0", effectPackage: "effect-v0114" },
   "0.1.17": { directory: "t3-v0117", migration: 164, commit: "7d83e0cad934e53da313b1e4e410695d9706669d", archiveSha256: "96867e6f97daaa7d9db6db3975ae88312548ab9c118d1b606f04cf4f4c695441", effect: "4.2.0", effectPackage: "effect-v0114" },
+  "0.1.18": { directory: "t3-v0118", migration: 185, commit: "54edf6af83e72fefa86c2977afdd762b9075101c", archiveSha256: "b5a09328f57390bd6c92a96ad7e9daee4ed4350de06e1d33680dca71dd363016", effect: "4.2.2", effectPackage: "effect-v0118" },
 };

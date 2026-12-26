@@ -9,7 +9,7 @@ import { syncConversations } from "../src/target/sync.js";
 import { replaceConversations } from "../src/target/replace.js";
 import { validateTargetDatabase } from "../src/target/schema.js";
 
-describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135, 164])("message search at migration %i", (migration) => {
+describe.each([69, 72, 76, 79, 80, 81, 96, 102, 117, 119, 130, 133, 135, 164, 185])("message search at migration %i", (migration) => {
 let root: string;
 let previousLedger: string | undefined;
 beforeEach(() => {
@@ -64,7 +64,7 @@ it("indexes imported, synchronized and replaced messages through official trigge
 it("imports without the optional FTS extension", async () => {
   const paths = createTarget(root, migration);
   const db = new Database(paths.dbPath);
-  const indexes = migration === 164
+  const indexes = migration >= 164
     ? ["orchestration_v2_message_search", "orchestration_v2_message_cjk_search"]
     : ["orchestration_v2_message_search"];
   for (const index of indexes) {
@@ -84,7 +84,7 @@ it("refuses an incomplete FTS extension before writing", async () => {
   const paths = createTarget(root, migration);
   const db = new Database(paths.dbPath);
   const trigger = migration >= 130 ? "thread_exclude" : "update";
-  const index = migration === 164 ? "orchestration_v2_message_cjk_search" : "orchestration_v2_message_search";
+  const index = migration >= 164 ? "orchestration_v2_message_cjk_search" : "orchestration_v2_message_search";
   db.exec(`DROP TRIGGER ${index}_${trigger}`);
   db.close();
   const before = readFileSync(paths.dbPath);
