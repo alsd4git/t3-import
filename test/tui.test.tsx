@@ -1,3 +1,4 @@
+import * as live from "../src/target/live.js";
 import Database from "better-sqlite3";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -420,4 +421,28 @@ describe("interactive TUI", () => {
     expect(frame).not.toContain("Choose a source");
     tui.unmount();
   });
+});
+
+it("requires a project review and explicit y before live import", async () => {
+  const runtime = vi.spyOn(runtimeControl, "inspectRuntimeStatus").mockResolvedValue({
+    exists: true, live: true, stale: false, pid: 123,
+    activity: { status: "idle", counts: {}, warnings: [], fingerprint: "fixture" },
+  });
+  const project = { title: "Fixture", projectId: "id", path: "/fixture", sources: ["codex"], threadCount: 2, lastActiveAt: null };
+  const preview = { projects: [project], truncated: false, warning: live.liveWarning };
+  const request = vi.spyOn(live, "liveHistory").mockResolvedValueOnce(preview).mockResolvedValueOnce({
+    ...preview, result: { importedCount: 1, observedUpdatedThreads: 1, skippedCount: 0, nativeThreads: 2 },
+  });
+  const tui = render(<ImportTui paths={paths} />);
+  try {
+    await waitForFrame(tui, "Press l");
+    tui.stdin.write("l");
+    await waitForFrame(tui, "Enter review");
+    tui.stdin.write("\r");
+    await waitForFrame(tui, "Press y");
+    expect(request).toHaveBeenCalledTimes(1);
+    tui.stdin.write("y");
+    await waitForFrame(tui, "1 imported");
+    expect(request).toHaveBeenLastCalledWith(paths, project.path, true, project);
+  } finally { tui.unmount(); runtime.mockRestore(); request.mockRestore(); }
 });

@@ -35,3 +35,10 @@ describe("replace CLI", () => {
     expect(result.stderr).toContain("Non-interactive replacement requires --yes");
   });
 });
+
+it("rejects unscoped live writes and incompatible options", () => {
+  expect(cli("live", "--apply").status).toBe(2);
+  expect(cli("live", "--manage-runtime").status).toBe(2);
+  expect(cli("live", "--workspace", root, "--apply", "--dry-run").status).not.toBe(0);
+  expect(cli("live", "--source", "codex").status).not.toBe(0);
+});

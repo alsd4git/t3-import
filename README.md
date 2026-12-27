@@ -37,10 +37,10 @@ t3-import --version
 For a pinned GitHub release without the npm registry:
 
 ```sh
-npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.18-alsd.2/alsdd-t3-import-0.1.18-alsd.2.tgz
+npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.18-alsd.3/alsdd-t3-import-0.1.18-alsd.3.tgz
 ```
 
-Versions follow `<T3 version>-alsd.<revision>`. `0.1.18-alsd.2` targets T3 0.1.18
+Versions follow `<T3 version>-alsd.<revision>`. `0.1.18-alsd.3` targets T3 0.1.18
 and retains the earlier compatibility shown below. npm installs the default
 `latest` channel; no `@next` suffix is required.
 
@@ -123,10 +123,44 @@ individually and the importer verifies it against a fresh read-only snapshot.
 If interrupted, rerun the diff before retrying. Completed changes remain in T3.
 Project sync never edits the database directly or resets the desktop cache.
 
-## Import and sync
+## Live history with T3 open
+
+Run `t3-import` and press **l** on the running-server screen. Choose a
+registered project, press Enter to review its path and sources, then **y**
+to apply. Esc goes back. The CLI offers the same project-wide operation.
+
+```sh
+t3-import live --json
+t3-import live --workspace "/path/to/project" --dry-run
+t3-import live --workspace "/path/to/project" --apply
+```
+
+The default is a native scan. Applying requires a single exact project root.
+T3 imports new sessions and refreshes eligible previous native imports in one
+operation. **Every supported provider in the project is included.** The scan
+count describes discovered sessions, not guaranteed changes. The TUI rescans
+before applying and rejects changed selections. Truncated scans block writes.
+
+Live mode targets a local loopback T3 0.1.18 server (migration 185). Use
+`--t3-home` to select an instance. A compatible T3 CLI issues a five-minute
+session for each operation, including previews. The importer uses T3's RPC
+and read-only snapshots, without pausing T3, writing SQLite directly,
+changing the external ledger, creating an importer backup or clearing caches.
+
+T3 considers recent sessions (30 days), processes up to 100 transcripts per
+operation and retains up to 200 messages per session. It may recreate deleted
+imports. Threads continued in T3 may diverge and be skipped. Native imports
+use T3's own directory matching and identities. Existing offline imports do
+not automatically become native imports. Check `links` before switching.
+The result separates newly imported threads from existing native threads
+whose message count or latest update changed during the operation. Other
+concurrent activity can affect this observation. Exit code 7 reports skips.
+After an interrupted RPC, inspect T3 before retrying.
+
+## Offline import and sync
 
 Close T3 before writing imported, synced, or replacement history. Read-only
-commands and explicit `--dry-run` selections work with T3 open. Every history write creates a
+commands and explicit `--dry-run` selections work with T3 open. Every offline history write creates a
 verified database backup. Keep that backup and back up the external import ledger
 separately when needed. See [storage and recovery](docs/usage.md#safety-and-storage).
 

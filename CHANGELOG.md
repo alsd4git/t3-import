@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.18-alsd.3
+
+- Scan, import, and refresh recent project history through a running local T3 Code 0.1.18 server from the CLI or TUI. Applying uses T3’s native operation for the entire project.
+- Support the Windows T3 Desktop CLI launcher for live history and project sync.
+
 ## 0.1.18-alsd.2
 
 - List, compare, and sync local Codex projects through the running T3 CLI. Sync previews by default and supports directory scoping and optional title alignment.

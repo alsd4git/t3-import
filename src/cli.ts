@@ -8,6 +8,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { z } from "zod";
 import { readCodexProjects } from "./sources/codexProjects.js";
 import { syncProjects } from "./target/projects.js";
+import { liveHistory, liveSummary } from "./target/live.js";
 import { ImportTui } from "./tui.js";
 import { ImporterError, safetyError, usageError } from "./core/errors.js";
 import { assertSQLiteDependency, inspectSQLiteDependency } from "./core/sqlite.js";
@@ -157,7 +158,7 @@ program
     const supported = action === program || (!projectCommand && ["import", "sync", "replace"].includes(action.name()))
       || (action.name() === "reset" && action.parent?.name() === "cache");
     if (program.opts<{ manageRuntime?: boolean }>().manageRuntime && !supported) throw usageError("--manage-runtime is only available for import, sync, replace, and cache reset.");
-    const needsSQLite = projectCommand || supported || ["links", "rename-plan"].includes(action.name())
+    const needsSQLite = projectCommand || supported || ["links", "rename-plan", "live"].includes(action.name())
       || (["list", "show"].includes(action.name()) && action.opts<{ source?: string }>().source === "opencode");
     if (needsSQLite) assertSQLiteDependency();
   })
@@ -165,6 +166,27 @@ program
     const paths = resolveTargetPaths(globalOverrides());
     const provider = globalOverrides().providerInstance;
     await runTui({ paths, resetCache: shouldResetCache(), ...(provider ? { initialProvider: provider } : {}) });
+  });
+
+program.command("live")
+  .description("Scan or import and refresh recent project history through running T3 (all native providers)")
+  .option("--workspace <directory>", "exact registered project root")
+  .option("--dry-run", "scan only (default)")
+  .addOption(new Option("--apply", "import and refresh this entire project, including eligible deleted imports").conflicts("dryRun"))
+  .action(async (options: { workspace?: string; apply?: boolean }) => {
+    const overrides = globalOverrides();
+    if (overrides.dbPath || overrides.providerInstance || overrides.attachmentsDir) throw usageError("Live history accepts --t3-home only for target selection.");
+    if (options.apply && !options.workspace?.trim()) throw usageError("--apply requires --workspace.");
+    const report = await liveHistory(resolveTargetPaths(overrides), options.workspace, options.apply);
+    if (isJson()) print({ schemaVersion: 1, ...report });
+    else {
+      console.log(report.warning);
+      for (const project of report.projects) console.log(`${project.title}\t${project.path}\t${project.sources.join(", ")} · ${project.threadCount} sessions`);
+      if (report.truncated) console.log("Scan truncated. Live writes are blocked.");
+      if ("result" in report) console.log(liveSummary(report.result));
+      else console.log(`${report.projects.length} projects (preview only)`);
+    }
+    if ("result" in report && report.result.skippedCount) process.exitCode = 7;
   });
 
 const projects = program.command("projects").description("Compare local Codex projects with T3 and register folders through the running T3 CLI");

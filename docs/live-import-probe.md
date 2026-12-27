@@ -1,7 +1,7 @@
 # Native history import experiment
 
 Tested with T3 Code v0.1.18 (54edf6af83e72fefa86c2977afdd762b9075101c)
-on macOS. This is a feasibility test, not a live history mode in t3-import.
+on macOS. This experiment underpins the project-wide `live` command and interactive flow.
 Keep the existing closed-runtime guard for direct database writes.
 
 ## Reproduction

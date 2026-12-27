@@ -15,6 +15,7 @@ import type {
   SyncSelection,
   TargetPaths,
 } from "./core/types.js";
+import { liveHistory, liveSummary, liveWarning, type LiveProject } from "./target/live.js";
 import { sourceAdapter } from "./sources/index.js";
 import { markCodexImportTitles, previewCodexImportTitles } from "./sources/codexTitle.js";
 import { compactThreadForImport, importConversations } from "./target/importer.js";
@@ -29,7 +30,7 @@ import { importDestination, type DestinationOptions } from "./target/destination
 import { sourceNames } from "./core/providers.js";
 import { canonicalPath } from "./core/util.js";
 
-export type Screen = "preflight" | "blocked" | "pause-confirm" | "maintenance" | "source" | "workspace" | "provider" | "threads" | "destination" | "review" | "running" | "result" | "launching" | "launch-error" | "error";
+export type Screen = "live" | "preflight" | "blocked" | "pause-confirm" | "maintenance" | "source" | "workspace" | "provider" | "threads" | "destination" | "review" | "running" | "result" | "launching" | "launch-error" | "error";
 
 export interface TuiDestinationChoice {
   label: string;
@@ -237,8 +238,59 @@ export function ConversationStatusDetails({ preview, replacement, checking, erro
   </Box>;
 }
 
+function LiveMenu({ paths, back, onOperation }: { paths: TargetPaths; back: () => void; onOperation: TuiProps["onOperation"] }) {
+  const app = useApp();
+  const [projects, setProjects] = useState<LiveProject[]>([]);
+  const [index, setIndex] = useState(0);
+  const [step, setStep] = useState<"scan" | "choose" | "confirm" | "apply" | "done" | "error">("scan");
+  const [message, setMessage] = useState("");
+  const fail = (error: unknown) => { setMessage(error instanceof Error ? error.message : "Live request failed"); setStep("error"); };
+  useEffect(() => {
+    void liveHistory(paths).then((report) => {
+      if (report.truncated) throw Error("Scan truncated. Live writes are blocked.");
+      setProjects(report.projects);
+      setStep("choose");
+    }).catch(fail);
+  }, [paths]);
+  const selected = projects[index];
+  useInput((input, key) => {
+    if (step === "apply") return;
+    if (input === "q") { app.exit(); return; }
+    if (key.escape) { if (step === "confirm") setStep("choose"); else back(); return; }
+    if (step === "choose" && selected) {
+      if (key.upArrow || input === "k") setIndex((index + projects.length - 1) % projects.length);
+      if (key.downArrow || input === "j") setIndex((index + 1) % projects.length);
+      if (key.return) setStep("confirm");
+    } else if (step === "confirm" && selected && input === "y") {
+      setStep("apply");
+      const operation = liveHistory(paths, selected.path, true, selected).then((report) => {
+        if ("result" in report) setMessage(liveSummary(report.result));
+        setStep("done");
+      }).catch(fail);
+      onOperation?.(operation);
+    }
+  });
+  return <Box flexDirection="column">
+    <Text bold color="cyan">Live history · import and refresh</Text>
+    {step === "scan" && <Text>Scanning registered projects…</Text>}
+    {step === "choose" && (projects.length ? <>
+      <Menu items={projects.map((p) => `${p.title} · ${p.threadCount} sessions · ${p.sources.join(", ")}`)} index={index} maxVisible={10} />
+      <Text>{selected?.path}</Text><Text>↑/↓ choose · Enter review</Text>
+    </> : <Text>No matching registered projects.</Text>)}
+    {step === "confirm" && selected && <>
+      <Text>{selected.title} · {selected.path}</Text>
+      <Text>{selected.threadCount} sessions found · {selected.sources.join(", ")}</Text>
+      <Text color="yellow">{liveWarning}</Text>
+      <Text>Press y to import and refresh this project.</Text>
+    </>}
+    {step === "apply" ? <Text>Importing through T3…</Text> : <Text dimColor>Esc back · q quit</Text>}
+    {message && <Text color={step === "error" ? "red" : "cyan"}>{message}</Text>}
+  </Box>;
+}
+
 export function ImportTui({ paths, initialSource, initialWorkspace, initialProvider, mode = "auto", resetCache = false, initialManagedService, onPauseRuntime, onOperation }: TuiProps): React.JSX.Element {
   const app = useApp();
+  const canChooseLive = mode === "auto" && !initialSource && !initialProvider && !initialWorkspace;
   const [screen, setScreen] = useState<Screen>("preflight");
   const [screenHistory, setScreenHistory] = useState<Screen[]>([]);
   const [runtime, setRuntime] = useState<RuntimeStatus>();
@@ -457,7 +509,10 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
 
   const move = (delta: number, length: number) => setIndex((current) => length === 0 ? 0 : (current + delta + length) % length);
   useInput((input, key) => {
-    if (screen === "running" || screen === "maintenance") return;
+    if (screen === "live" || screen === "running" || screen === "maintenance") return;
+    if (screen === "blocked" && input === "l" && canChooseLive) {
+      setScreen("live"); return;
+    }
     if (searching) {
       if (key.escape || key.return) setSearching(false);
       else if (key.backspace || key.delete) setQuery((value) => value.slice(0, -1));
@@ -618,10 +673,12 @@ export function ImportTui({ paths, initialSource, initialWorkspace, initialProvi
     <Text dimColor>Target: {paths.dbPath}</Text>
     {managedService ? <Text color="yellow">Paused runtime: {managedService}. It will restart automatically when you exit.</Text> : null}
     <Box marginTop={1} flexDirection="column">
+      {screen === "live" && <LiveMenu paths={paths} back={checkRuntime} onOperation={onOperation} />}
       {screen === "preflight" && <Text>Checking whether T3 is running…</Text>}
       {screen === "blocked" && <>
         <Text bold color="red">T3 is running</Text>
-        <Text>Close T3 before importing, syncing, or replacing{runtime?.pid ? ` (detected PID ${runtime.pid})` : ""}.</Text>
+        {canChooseLive && <Text color="cyan">Press l for live project history (import and refresh).</Text>}
+        <Text>Close T3 for selective import, sync or replacement{runtime?.pid ? ` (detected PID ${runtime.pid})` : ""}.</Text>
         {runtime?.activity ? <Text>{runtimeActivityText(runtime.activity)}</Text> : null}
         {runtime?.activity.warnings.map((warning) => <Text key={warning} color="yellow">{warning}</Text>)}
         {runtime && runtimeOwnerLabel(runtime) ? <Text>Runtime owner: {runtimeOwnerLabel(runtime)}</Text> : <Text dimColor>{runtime?.managementUnavailable}</Text>}

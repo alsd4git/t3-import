@@ -1,7 +1,5 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { runT3Cli } from "./t3Cli.js";
 import { safetyError, writeError } from "../core/errors.js";
 import type { TargetPaths } from "../core/types.js";
 import { canonicalPath } from "../core/util.js";
@@ -57,8 +55,6 @@ export async function syncProjects(paths: TargetPaths, projects: CodexProject[],
   if (items.some((item) => !["create", "rename", "matched", "preserve-title", "archived"].includes(item.action))) {
     throw safetyError("Resolve missing, ambiguous or unsupported projects before applying. Review projects diff.");
   }
-  const bundled = join(homedir(), ".t3", "bin", process.platform === "win32" ? "t3.exe" : "t3");
-  const cli = existsSync(bundled) ? bundled : "t3";
   for (const item of changes) {
     if (existsSync(runtimeMaintenancePath(paths)) || !(await inspectRuntime(paths)).live) {
       throw safetyError("Start T3 and finish any maintenance before applying project changes.");
@@ -70,9 +66,7 @@ export async function syncProjects(paths: TargetPaths, projects: CodexProject[],
     const args = item.action === "create" ? ["add", "--title", item.title, item.roots[0]!]
       : ["rename", item.targetId!, item.title];
     try {
-      execFileSync(cli, ["project", ...args, "--base-dir", paths.t3Home], {
-        env: { ...process.env, T3CODE_HOME: paths.t3Home }, stdio: "pipe", timeout: 30_000,
-      });
+      runT3Cli(paths, ["project", ...args]);
     } catch {
       throw writeError(`T3 CLI failed for ${item.title}. Check t3 project --help and rerun projects diff. Earlier changes may have succeeded.`);
     }
