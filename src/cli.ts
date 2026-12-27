@@ -6,6 +6,8 @@ import { createInterface } from "node:readline/promises";
 import { existsSync, readdirSync } from "node:fs";
 import { stdin as input, stdout as output } from "node:process";
 import { z } from "zod";
+import { readCodexProjects } from "./sources/codexProjects.js";
+import { syncProjects } from "./target/projects.js";
 import { ImportTui } from "./tui.js";
 import { ImporterError, safetyError, usageError } from "./core/errors.js";
 import { assertSQLiteDependency, inspectSQLiteDependency } from "./core/sqlite.js";
@@ -151,10 +153,11 @@ program
   .option("--no-cache-reset", "keep T3's existing IndexedDB cache after writes")
   .option("--manage-runtime", "pause a verified idle T3 runtime and restore it on exit")
   .hook("preAction", (_command, action) => {
-    const supported = action === program || ["import", "sync", "replace"].includes(action.name())
+    const projectCommand = action.parent?.name() === "projects";
+    const supported = action === program || (!projectCommand && ["import", "sync", "replace"].includes(action.name()))
       || (action.name() === "reset" && action.parent?.name() === "cache");
     if (program.opts<{ manageRuntime?: boolean }>().manageRuntime && !supported) throw usageError("--manage-runtime is only available for import, sync, replace, and cache reset.");
-    const needsSQLite = supported || ["links", "rename-plan"].includes(action.name())
+    const needsSQLite = projectCommand || supported || ["links", "rename-plan"].includes(action.name())
       || (["list", "show"].includes(action.name()) && action.opts<{ source?: string }>().source === "opencode");
     if (needsSQLite) assertSQLiteDependency();
   })
@@ -163,6 +166,33 @@ program
     const provider = globalOverrides().providerInstance;
     await runTui({ paths, resetCache: shouldResetCache(), ...(provider ? { initialProvider: provider } : {}) });
   });
+
+const projects = program.command("projects").description("Compare local Codex projects with T3 and register folders through the running T3 CLI");
+for (const mode of ["list", "diff", "sync"] as const) {
+  const command = projects.command(mode)
+    .description({ list: "List local Codex projects", diff: "Preview project changes", sync: "Preview or apply project changes" }[mode])
+    .addOption(new Option("--source <source>", "project source").choices(["codex"]).default("codex"))
+    .option("--under <directory>", "include only this directory and its descendants");
+  if (mode !== "list") command.option("--rename", "align existing T3 titles with Codex");
+  if (mode === "sync") command.option("--dry-run", "preview only (default)")
+    .addOption(new Option("--apply", "apply through the running T3 CLI").conflicts("dryRun"));
+  command.action(async (options: { under?: string; rename?: boolean; apply?: boolean }) => {
+    const overrides = globalOverrides();
+    if (options.apply && overrides.dbPath) throw usageError("Use --t3-home instead of --db when applying projects.");
+    const source = await readCodexProjects(options.under);
+    const items = mode === "list" ? source : await syncProjects(resolveTargetPaths(overrides), source, !!options.apply, !!options.rename);
+    if (isJson()) print({ schemaVersion: 1, source: "codex", mode, applied: !!options.apply, projects: items });
+    else {
+      for (const item of items) {
+        const label = "action" in item ? item.action : "codex";
+        console.log(`${label}\t${item.title}\t${item.roots.join(", ")}`);
+        for (const move of item.moves ?? []) console.log(`  cwd changed: ${move.threadId} · ${move.from} → ${move.to}`);
+        for (const mismatch of item.mismatches) console.log(`  cwd mismatch: ${mismatch.threadId} · ${mismatch.cwd}`);
+      }
+      console.log(`${items.length} projects${mode === "sync" && !options.apply ? " (dry run)" : ""}`);
+    }
+  });
+}
 
 program.command("runtime").description("Inspect the T3 process, persisted activity and service ownership")
   .command("status").description("Read runtime activity without stopping T3 or loading provider histories")

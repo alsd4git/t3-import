@@ -37,10 +37,10 @@ t3-import --version
 For a pinned GitHub release without the npm registry:
 
 ```sh
-npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.18-alsd.1/alsdd-t3-import-0.1.18-alsd.1.tgz
+npm i -g --allow-scripts=better-sqlite3 https://github.com/alsd4git/t3-import/releases/download/v0.1.18-alsd.2/alsdd-t3-import-0.1.18-alsd.2.tgz
 ```
 
-Versions follow `<T3 version>-alsd.<revision>`. `0.1.18-alsd.1` targets T3 0.1.18
+Versions follow `<T3 version>-alsd.<revision>`. `0.1.18-alsd.2` targets T3 0.1.18
 and retains the earlier compatibility shown below. npm installs the default
 `latest` channel; no `@next` suffix is required.
 
@@ -89,10 +89,44 @@ packaged Windows T3 Desktop in the same user/session, and restore it on exit.
 Scripts can opt in with
 `--manage-runtime`. See [runtime maintenance](docs/runtime-maintenance.md).
 
+## Sync Codex projects with T3 open
+
+Use the local Codex Desktop catalog in `CODEX_HOME` (default `~/.codex`).
+Scope the operation to an existing directory and its descendants with
+`--under`. Omitting it selects **all local projects**.
+
+```sh
+t3-import projects list --source codex
+t3-import projects diff --under "$HOME/projects/Personal" --rename
+t3-import projects sync --under "$HOME/projects/Personal" --dry-run
+t3-import projects sync --under "$HOME/projects/Personal" --apply
+```
+
+Sync previews by default. Add `--rename` to both preview and apply to align
+existing titles, including emoji. Otherwise existing titles are preserved.
+Use `--json` for IDs, paths, current titles and conversation cwd warnings.
+The report separates historical directory changes (`moves`) from current
+assignment conflicts (`mismatches`). Discovery checks the latest rollout
+directory when the desktop index is missing, older than the file, or differs
+from the header. A missing rollout falls back to the indexed thread directory.
+Assignments never redirect a conversation or move files.
+
+Only an exact canonical project root counts as a match. Tracked subfolders
+can become standalone projects. Archived matches are skipped. Missing folders,
+ambiguous roots, unsupported titles and projects without exactly one root block
+the batch. No project is removed or unarchived.
+
+Applying changes requires a running local T3 with a CLI supporting
+`t3 project add` and `t3 project rename` in `~/.t3/bin` or on PATH.
+Select another local instance with `--t3-home`. The CLI applies each change
+individually and the importer verifies it against a fresh read-only snapshot.
+If interrupted, rerun the diff before retrying. Completed changes remain in T3.
+Project sync never edits the database directly or resets the desktop cache.
+
 ## Import and sync
 
 Close T3 before writing imported, synced, or replacement history. Read-only
-commands and explicit `--dry-run` selections work with T3 open. Every write creates a
+commands and explicit `--dry-run` selections work with T3 open. Every history write creates a
 verified database backup. Keep that backup and back up the external import ledger
 separately when needed. See [storage and recovery](docs/usage.md#safety-and-storage).
 

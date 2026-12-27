@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
@@ -44,7 +46,7 @@ interface PendingTurn {
   toolCalls: Map<string, { name: string; input: unknown; timestamp: string }>;
 }
 
-function codexRoot(): string {
+export function codexRoot(): string {
   return process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
 }
 
@@ -258,9 +260,9 @@ function parseRows(
     const payload = raw.payload;
     const timestamp = isoTimestamp(raw.timestamp, fallbackTime);
     const type = stringValue(raw.type);
+    workspace = workspaceFromRecord(type, payload) ?? workspace;
     if (type === "session_meta") {
       sessionId = stringValue(payload.id) ?? stringValue(payload.session_id) ?? sessionId;
-      workspace = stringValue(payload.cwd) ?? workspace;
       startedAt = isoTimestamp(payload.timestamp, timestamp);
       gitBranch = stringValue(payload.git_branch) ?? stringValue(payload.gitBranch) ?? gitBranch;
       continue;
@@ -268,7 +270,6 @@ function parseRows(
     if (type === "turn_context") {
       model = stringValue(payload.model) ?? model;
       effort = stringValue(payload.effort) ?? effort;
-      workspace = stringValue(payload.cwd) ?? workspace;
       continue;
     }
     if (type === "event_msg") {
@@ -474,12 +475,50 @@ async function readRolloutHeader(path: string, fallbackTime: string): Promise<Ro
   return undefined;
 }
 
+// The desktop index is a hint, never a reason to redirect a conversation by itself.
+function indexedWorkspaces() {
+  const file = join(codexRoot(), "state_5.sqlite");
+  const workspaces = new Map<string, { cwd: string; updated_at_ms: number }>();
+  if (!existsSync(file)) return workspaces;
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(file, { readonly: true });
+    for (const row of db.prepare("SELECT id, cwd, updated_at_ms FROM threads").iterate() as Iterable<{ id: string; cwd: string; updated_at_ms: number }>) {
+      if (row.cwd) workspaces.set(row.id, row);
+    }
+  } catch { /* Older Codex installations can lack the thread index. */ }
+  finally { db?.close(); }
+  return workspaces;
+}
+
+function workspaceFromRecord(type: unknown, payload: JsonObject): string | undefined {
+  return type === "turn_context" || type === "session_meta" ? stringValue(payload.cwd) : undefined;
+}
+
+async function latestWorkspace(path: string, initial: string): Promise<string> {
+  let workspace = initial;
+  for await (const line of readJsonlLines(path)) {
+    if (!line.includes('"turn_context"') && !line.includes('"session_meta"')) continue;
+    try {
+      const row = JSON.parse(line) as unknown;
+      if (isObject(row) && isObject(row.payload)) {
+        workspace = workspaceFromRecord(row.type, row.payload) ?? workspace;
+      }
+    } catch { /* Full loads report invalid records. */ }
+  }
+  return workspace;
+}
+
+interface CodexSummary extends SourceSummary {
+  originalWorkspace?: string;
+}
+
 function appTimestamp(value: number | undefined, fallback: string): string {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return new Date(value < 1_000_000_000_000 ? value * 1_000 : value).toISOString();
 }
 
-async function fastSummaries(options: DiscoveryOptions): Promise<SourceSummary[]> {
+export async function codexSummaries(options: DiscoveryOptions): Promise<CodexSummary[]> {
   const indexedTitles = new Map<string, string>();
   const indexedUpdates = new Map<string, string>();
   try {
@@ -499,20 +538,25 @@ async function fastSummaries(options: DiscoveryOptions): Promise<SourceSummary[]
   const discovered = await walkFiles(join(codexRoot(), "sessions"), [".jsonl", ".jsonl.zst"]);
   const plain = new Set(discovered.filter((path) => path.endsWith(".jsonl")));
   const files = discovered.filter((path) => !path.endsWith(".jsonl.zst") || !plain.has(path.slice(0, -4)));
-  const values = await Promise.all(files.map(async (path): Promise<SourceSummary | undefined> => {
+  const indexed = indexedWorkspaces();
+  const inspect = async (path: string): Promise<CodexSummary | undefined> => {
     try {
       const fileStat = await stat(path);
       const fallback = fileStat.mtime.toISOString();
       const header = await readRolloutHeader(path, fallback);
       if (!header || header.child) return undefined;
-      if (options.workspace && canonicalPath(header.workspace) !== canonicalPath(options.workspace)) return undefined;
+      const hint = indexed.get(header.id);
+      const workspace = hint && hint.updated_at_ms >= fileStat.mtimeMs && canonicalPath(hint.cwd) === canonicalPath(header.workspace)
+        ? header.workspace : await latestWorkspace(path, header.workspace);
+      if (options.workspace && canonicalPath(workspace) !== canonicalPath(options.workspace)) return undefined;
       const updatedAt = indexedUpdates.get(header.id) ?? fallback;
       if (options.since && new Date(updatedAt) < options.since) return undefined;
       return {
         source: "codex",
         id: header.id,
         title: indexedTitles.get(header.id) ?? `Codex conversation ${header.id.slice(0, 8)}`,
-        workspace: header.workspace,
+        workspace,
+        ...(workspace !== header.workspace ? { originalWorkspace: header.workspace } : {}),
         path,
         createdAt: header.createdAt,
         updatedAt,
@@ -522,8 +566,14 @@ async function fastSummaries(options: DiscoveryOptions): Promise<SourceSummary[]
     } catch {
       return undefined;
     }
-  }));
-  return values.filter((value): value is SourceSummary => Boolean(value));
+  };
+  // Bound concurrent decompression when the desktop index is unavailable.
+  const values: CodexSummary[] = [];
+  for (let index = 0; index < files.length; index += 16) {
+    const batch = await Promise.all(files.slice(index, index + 16).map(inspect));
+    for (const value of batch) if (value) values.push(value);
+  }
+  return values;
 }
 
 export class CodexSource implements SourceAdapter {
@@ -549,7 +599,7 @@ export class CodexSource implements SourceAdapter {
   }
 
   async discover(options: DiscoveryOptions): Promise<SourceSummary[]> {
-    const summaries = await fastSummaries(options);
+    const summaries = await codexSummaries(options);
     this.metadataWarmup ??= this.session()
       .then((session) => session.list(options.workspace))
       .then((app) => { this.appMetadata = new Map(app.map((entry) => [entry.id, entry])); })
@@ -574,8 +624,11 @@ export class CodexSource implements SourceAdapter {
       let appThread: Record<string, unknown> | null = this.appMetadata.get(summary.id)?.raw ?? null;
       try { appThread = await (await this.session()).read(summary.id) ?? appThread; } catch { /* raw fallback */ }
       const thread = parseRows(snapshot.rows, summary.path, fileStat.mtime.toISOString(), options.includeIncomplete ?? false, appThread);
+      if (options.workspace && canonicalPath(thread.workspace) !== canonicalPath(options.workspace)) {
+        throw sourceError("Codex workspace changed since discovery. Refresh the conversation list before importing.");
+      }
       if (!stringValue(appThread?.name)) thread.title = summary.title;
-      return { summary: { ...summary, title: thread.title, status: thread.ignoredInProgressTurns ? "incomplete" : "complete" }, threads: [thread], fingerprint: snapshot.fingerprint };
+      return { summary: { ...summary, workspace: thread.workspace, title: thread.title, status: thread.ignoredInProgressTurns ? "incomplete" : "complete" }, threads: [thread], fingerprint: snapshot.fingerprint };
     } catch (error) {
       if (error instanceof Error && error.name === "ImporterError") throw error;
       throw sourceError(`Unable to load Codex conversation ${summary.id}`, error);

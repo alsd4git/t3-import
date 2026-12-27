@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.18-alsd.2
+
+- List, compare, and sync local Codex projects through the running T3 CLI. Sync previews by default and supports directory scoping and optional title alignment.
+- Detect historical Codex working-directory changes and report project assignment mismatches.
+
 ## 0.1.18-alsd.1
 
 - Support T3 Code 0.1.18 (schema 185) with its pinned persistence runtime and Effect 4.2.2.
