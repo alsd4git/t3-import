@@ -1,19 +1,59 @@
 import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { liveHistory, localOrigin } from "../src/target/live.js";
+import { runT3Cli, serviceCli } from "../src/target/t3Cli.js";
 import { createTarget } from "./helpers.js";
 
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(), execFileSync: vi.fn(() => "synthetic"),
 }));
+vi.mock("node:os", async (original) => {
+  const os = await original<typeof import("node:os")>();
+  return { ...os, homedir: vi.fn(os.homedir) };
+});
 
 let root: string;
 let paths: ReturnType<typeof createTarget>;
 const calls: Array<{ tag: string; payload: unknown }> = [];
+it("locates the selected headless service CLI within the target runtime", () => {
+  const runtime = join(paths.t3Home, "runtime");
+  const state = join(runtime, "service-state.json");
+  const versionDir = join(runtime, "versions", "0.1.18");
+  mkdirSync(versionDir, { recursive: true });
+  const executable = join(versionDir, "t3");
+  writeFileSync(executable, "", { mode: 0o700 });
+  writeFileSync(state, JSON.stringify({ activeVersion: "0.1.18" }));
+  expect(serviceCli(paths.t3Home)).toBe(executable);
+  writeFileSync(state, JSON.stringify({ activeVersion: "../versions/0.1.18" }));
+  expect(serviceCli(paths.t3Home)).toBeUndefined();
+  writeFileSync(state, JSON.stringify({ activeVersion: "0.1.19" }));
+  expect(serviceCli(paths.t3Home)).toBeUndefined();
+  writeFileSync(state, JSON.stringify({ activeVersion: "0.1.18" }));
+  rmSync(executable);
+  mkdirSync(executable);
+  expect(serviceCli(paths.t3Home)).toBeUndefined();
+});
+
+it.skipIf(process.platform === "win32")("selects an executable service CLI and falls back to PATH", () => {
+  const directory = join(root, ".t3", "runtime");
+  const versionDir = join(directory, "versions", "0.1.18");
+  mkdirSync(versionDir, { recursive: true });
+  const executable = join(versionDir, "t3");
+  writeFileSync(join(directory, "service-state.json"), '{"activeVersion":"0.1.18"}');
+  writeFileSync(executable, "", { mode: 0o700 });
+  vi.mocked(homedir).mockReturnValueOnce(root);
+  runT3Cli(paths, ["--version"]);
+  expect(execFileSync).toHaveBeenLastCalledWith(executable, ["--version", "--base-dir", paths.t3Home], expect.anything());
+  rmSync(executable);
+  writeFileSync(executable, "", { mode: 0o600 });
+  vi.mocked(homedir).mockReturnValueOnce(root);
+  runT3Cli(paths, ["--version"]);
+  expect(execFileSync).toHaveBeenLastCalledWith("t3", ["--version", "--base-dir", paths.t3Home], expect.anything());
+});
 let truncated = false;
 class FakeSocket {
   static OPEN = 1;

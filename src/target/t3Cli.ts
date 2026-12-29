@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { safetyError } from "../core/errors.js";
@@ -19,12 +19,33 @@ export function windowsCliEntry(script: string) {
   return { executable, entry };
 }
 
+export function serviceCli(baseDir: string): string | undefined {
+  const statePath = join(baseDir, "runtime", "service-state.json");
+  if (!existsSync(statePath)) return undefined;
+  let version: unknown;
+  try {
+    version = JSON.parse(readFileSync(statePath, "utf8"))?.activeVersion;
+  } catch {
+    return undefined;
+  }
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[\da-z.-]+)?$/iu.test(version)) return undefined;
+  const executable = join(baseDir, "runtime", "versions", version, "t3");
+  try {
+    accessSync(executable, constants.X_OK);
+    return statSync(executable).isFile() ? executable : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function runT3Cli(paths: TargetPaths, args: string[]): string {
-  const bin = join(homedir(), ".t3", "bin");
+  const installHome = join(homedir(), ".t3");
+  const bin = join(installHome, "bin");
   const bundled = join(bin, process.platform === "win32" ? "t3.exe" : "t3");
   const launcher = join(bin, "t3.cmd");
   const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_HOME: paths.t3Home };
-  let command = existsSync(bundled) ? bundled : "t3";
+  const service = process.platform === "win32" ? undefined : serviceCli(installHome);
+  let command = existsSync(bundled) ? bundled : service ?? "t3";
   const argv = [...args, "--base-dir", paths.t3Home];
   if (process.platform === "win32" && command === "t3" && existsSync(launcher)) {
     const { executable, entry } = windowsCliEntry(readFileSync(launcher, "utf8"));
