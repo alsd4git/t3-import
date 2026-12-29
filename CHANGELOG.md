@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18-alsd.4
+
+- Verify native V2 history from message and turn projections when T3 has pruned the corresponding events, including inputs displayed as notifications.
+- Keep checking for missing events after the sync checkpoint and reject ambiguous or changed histories.
+- Locate the installed T3 service CLI on headless systems when the usual launcher is absent.
+
 ## 0.1.18-alsd.3
 
 - Scan, import, and refresh recent project history through a running local T3 Code 0.1.18 server from the CLI or TUI. Applying uses T3’s native operation for the entire project.
