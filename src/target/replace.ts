@@ -18,7 +18,7 @@ import { safetyError, writeError } from "../core/errors.js";
 import type { TargetOverrides } from "./config.js";
 import { listImports, recordConsolidation, type LedgerRecord, type StoredLedgerRecord } from "./ledger.js";
 import { committedTargetIntegrity, openTargetReadSnapshot, assertT3Closed, isV2Database, validateTargetDatabase } from "./schema.js";
-import { assertV2ThreadSettled, prepareV2Write, v2SourceConflict, v2Thread } from "./v2.js";
+import { assertV2ThreadSettled, prepareV2Write, v2LedgerCheckpoint, v2SourceConflict, v2Thread } from "./v2.js";
 import { threadWorkingDirectory } from "./destination.js";
 import {
   IMPORTER_VERSION,
@@ -334,6 +334,7 @@ export async function replaceConversations(selections: ReplaceSelection[], paths
           if (!v2Written) for (const oldRecord of oldRecords) deleteRuntime.run(oldRecord.threadId);
           plan.result.sequence = { first, last };
           const replacedAt = new Date().toISOString();
+          const checkpoint = checkpointForThread(planned.thread);
           ledgerUpdates.push({ old: oldRecords, next: {
             targetId: targetId(paths), source: planned.thread.source, sourceSessionId: planned.thread.sourceSessionId,
             sourceKey: planned.thread.sourceKey, sourceFingerprint: plan.conversation.fingerprint,
@@ -342,7 +343,8 @@ export async function replaceConversations(selections: ReplaceSelection[], paths
             lastSequence: last, resumable: plan.result.resumeTransferred, backupPath: backup!,
             warnings: plan.result.warnings, identitySeed: replacementIdentitySeed(planned.thread.sourceKey, old.threadId),
             currentSourceKey: planned.thread.sourceKey, ...(planned.thread.leafId ? { sourceLeafId: planned.thread.leafId } : {}),
-            sourceTitle: planned.thread.title, checkpoint: checkpointForThread(planned.thread), syncedAt: replacedAt,
+            sourceTitle: planned.thread.title, checkpoint: v2Written
+              ? v2LedgerCheckpoint(db, planned.threadId, last, checkpoint) : checkpoint, syncedAt: replacedAt,
             isCanonical: true, replacedAt,
           } });
         }

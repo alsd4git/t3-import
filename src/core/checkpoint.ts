@@ -23,6 +23,7 @@ export interface TurnCheckpointV2 {
 export interface ImportCheckpointV2 {
   version: 2;
   turns: TurnCheckpointV2[];
+  targetStreamVersion?: number;
 }
 
 export type ImportCheckpoint = ImportCheckpointV1 | ImportCheckpointV2;
@@ -98,6 +99,8 @@ export function parseCheckpoint(value: string | null | undefined): ImportCheckpo
     if (parsed.version === 1) return parsed;
     if (parsed.version !== 2) return undefined;
     if (!parsed.turns.every((turn) => ["completed", "interrupted", "failed"].includes(turn.status))) return undefined;
+    if (parsed.targetStreamVersion !== undefined
+      && (!Number.isSafeInteger(parsed.targetStreamVersion) || parsed.targetStreamVersion < 0)) return undefined;
     return parsed;
   } catch {
     return undefined;

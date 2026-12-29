@@ -32,7 +32,7 @@ import { committedTargetIntegrity, openTargetReadSnapshot, assertT3Closed, valid
 import { recordImports, type LedgerRecord } from "./ledger.js";
 import { importDestination, threadWorkingDirectory, validateDestinationOptions, type DestinationOptions } from "./destination.js";
 import { isV2Database } from "./schema.js";
-import { prepareV2Write, v2ProviderThreads, v2Thread } from "./v2.js";
+import { prepareV2Write, v2LedgerCheckpoint, v2ProviderThreads, v2Thread } from "./v2.js";
 import type { ImportCheckpoint } from "../core/checkpoint.js";
 
 const EVENT_TYPES = [
@@ -601,6 +601,7 @@ export async function importConversations(
           }
           const result = results.find((entry) => entry.threadId === plan.threadId)!;
           result.sequence = { first: firstSequence, last: lastSequence };
+          const checkpoint = checkpointForThread(plan.thread);
           ledger.push({
             targetId: sha256(canonicalPath(paths.dbPath)), source: plan.thread.source,
             sourceSessionId: plan.thread.sourceSessionId, sourceKey: plan.thread.sourceKey,
@@ -610,7 +611,8 @@ export async function importConversations(
             resumable: plan.resumable, backupPath: backup!, warnings: plan.warnings,
             identitySeed: plan.thread.sourceKey, currentSourceKey: plan.thread.sourceKey,
             ...(plan.thread.leafId ? { sourceLeafId: plan.thread.leafId } : {}),
-            sourceTitle: plan.thread.title, checkpoint: checkpointForThread(plan.thread),
+            sourceTitle: plan.thread.title, checkpoint: v2Written
+              ? v2LedgerCheckpoint(db, plan.threadId, lastSequence, checkpoint) : checkpoint,
             isCanonical: true,
           });
         }

@@ -19,7 +19,7 @@ import { safetyError, writeError } from "../core/errors.js";
 import { withoutCodexT3Marker } from "../sources/codexTitle.js";
 import type { ProviderSelection, TargetOverrides } from "./config.js";
 import { committedTargetIntegrity, openTargetReadSnapshot, assertT3Closed, isV2Database, targetMigration, validateTargetDatabase } from "./schema.js";
-import { assertV2ThreadSettled, prepareV2Write, v2ProviderThreads, v2SourceConflict, v2Thread, v2ThreadWorkWarning } from "./v2.js";
+import { assertV2ThreadSettled, prepareV2Write, v2LedgerCheckpoint, v2ProviderThreads, v2SourceConflict, v2Thread, v2ThreadWorkWarning } from "./v2.js";
 import { threadWorkingDirectory } from "./destination.js";
 import { listImports, recordImports, type LedgerRecord, type StoredLedgerRecord } from "./ledger.js";
 import {
@@ -476,7 +476,7 @@ interface NativeVisibleTurn {
   providerTurnId?: string;
 }
 
-function nativeCodexPrefixLength(thread: CanonicalThread, events: EventRow[]): number | undefined {
+function nativeCodexPrefixLength(thread: CanonicalThread, events: EventRow[], sourceOffset = 0): number | undefined {
   const v2Terminal = new Map(events.filter((row) => row.metadata.v2Native === true).map((row) => [stringValue(row.metadata.providerTurnId), terminalStatusFromEvent(row)]));
   const turns: NativeVisibleTurn[] = [];
   const messages = new Map<string, EventRow>();
@@ -486,7 +486,8 @@ function nativeCodexPrefixLength(thread: CanonicalThread, events: EventRow[]): n
       const role = stringValue(row.payload.role);
       if (role === "user") {
         if (active) turns.push(active);
-        active = { user: row, assistant: [] };
+        const providerTurnId = row.metadata.v2Projected === true ? stringValue(row.payload.turnId) : undefined;
+        active = { user: row, assistant: [], ...(providerTurnId ? { providerTurnId } : {}) };
       } else if (role === "assistant") {
         if (!active) return undefined;
         // Match T3's message projector: streaming events append deltas;
@@ -549,19 +550,19 @@ function nativeCodexPrefixLength(thread: CanonicalThread, events: EventRow[]): n
       if (turn.status) previous.status = turn.status;
     } else grouped.push(turn);
   }
-  if (grouped.length > thread.turns.length) return undefined;
+  if (sourceOffset + grouped.length > thread.turns.length) return undefined;
 
   for (const [index, native] of grouped.entries()) {
     const v2Status = native.providerTurnId ? v2Terminal.get(native.providerTurnId) : undefined;
     if (v2Status) native.status = v2Status;
-    const source = thread.turns[index];
+    const source = thread.turns[sourceOffset + index];
     const nativeUser = stringValue(native.user.payload.text);
     const sourceUser = source?.user.text ?? "";
     // A resumed Codex rollout may start with a context envelope before the
     // original T3 prompt. Accept that only when the visible prompt is its exact
     // final segment; all later turns must match byte-for-byte.
     const userMatches = sourceUser === nativeUser
-      || (thread.source === "codex" && index === 0 && sourceUser.endsWith(`\n\n${nativeUser}`));
+      || (thread.source === "codex" && sourceOffset + index === 0 && nativeUser !== undefined && sourceUser.endsWith(`\n\n${nativeUser}`));
     const actualAttachments = eventAttachments(native.user);
     const expectedAttachments = source ? sourceAttachments(source) : [];
     const actualAssistant = native.assistant.map((row) => stringValue(row.payload.text) ?? "");
@@ -578,7 +579,85 @@ function nativeCodexAdoptedTurns(thread: CanonicalThread, start: number, events:
   const suffix = events.filter((row) => row.sequence > afterSequence);
   if (!suffix.some((row) => row.type === "thread.message-sent"
     && (row.payload.role === "user" || row.payload.role === "assistant"))) return 0;
-  return nativeCodexPrefixLength({ ...thread, turns: thread.turns.slice(start) }, suffix) ?? -1;
+  return nativeCodexPrefixLength(thread, suffix, start) ?? -1;
+}
+
+function hasV2StreamGap(db: Database.Database, threadId: string, afterSequence: number, checkpointVersion?: number): boolean {
+  // T3 preserves each stream's head when it prunes covered events.
+  if (checkpointVersion !== undefined) {
+    const suffix = db.prepare(`
+      SELECT COUNT(*) count, MIN(stream_version) first, MAX(stream_version) last
+      FROM orchestration_events WHERE aggregate_kind='thread' AND stream_id=? AND sequence > ?
+    `).get(threadId, afterSequence) as { count: number; first: number; last: number };
+    return suffix.count > 0 && (suffix.first !== checkpointVersion + 1 || suffix.last - checkpointVersion !== suffix.count);
+  }
+  return Boolean(db.prepare(`
+    SELECT 1 FROM (
+      SELECT sequence, stream_version, LAG(stream_version, 1, -1) OVER (ORDER BY sequence) previous
+      FROM orchestration_events WHERE aggregate_kind='thread' AND stream_id=?
+    ) WHERE sequence > ? AND stream_version > previous + 1 LIMIT 1
+  `).get(threadId, afterSequence));
+}
+
+function projectedNativePrefix(db: Database.Database, threadId: string, thread: CanonicalThread): number | undefined {
+  // Message snapshots supply final text and attachments. Turn items supply
+  // transcript order and provider turn bindings, which message rows lack.
+  const messages = db.prepare(`
+    SELECT message_id id, payload_json payload, streaming, role, run_id runId, node_id nodeId
+    FROM orchestration_v2_projection_messages WHERE thread_id=? AND role IN ('user','assistant')
+  `).all(threadId) as Array<{ id: string; payload: string; streaming: number; role: string; runId: string | null; nodeId: string | null }>;
+  const items = db.prepare(`
+    SELECT turn_item_id id, json_extract(payload_json, '$.messageId') messageId, type, status, ordinal,
+      provider_turn_id turnId, run_id runId, node_id nodeId
+    FROM orchestration_v2_projection_turn_items
+    WHERE thread_id=? AND type IN ('user_message','assistant_message','notification') ORDER BY ordinal
+  `).all(threadId) as Array<{ id: string; messageId: string | null; type: string; status: string; ordinal: number;
+    turnId: string | null; runId: string | null; nodeId: string | null }>;
+  const turns = db.prepare(`
+    SELECT provider_turn_id id, status, payload_json payload
+    FROM orchestration_v2_projection_provider_turns WHERE thread_id=?
+  `).all(threadId) as Array<{ id: string; status: string; payload: string }>;
+  const nativeIds = new Map<string, string>();
+  const seenNativeIds = new Set<string>();
+  const events: EventRow[] = [];
+  for (const turn of turns) {
+    const ref = JSON.parse(turn.payload).nativeTurnRef;
+    const nativeId = isObject(ref) && ref.driver === sourceDriver(thread.source) ? stringValue(ref.nativeId) : undefined;
+    const status = turn.status === "completed" ? "ready" : turn.status === "failed" ? "error"
+      : turn.status === "cancelled" || turn.status === "interrupted" ? "interrupted" : undefined;
+    if (!nativeId || !status || seenNativeIds.has(nativeId)) return undefined;
+    nativeIds.set(turn.id, nativeId);
+    seenNativeIds.add(nativeId);
+    events.push({ sequence: 0, eventId: turn.id, type: "thread.session-set",
+      metadata: { providerTurnId: nativeId, v2Native: true }, payload: { session: { status } } });
+  }
+  const seenTurns = new Set<string>();
+  const unmatched = new Map(messages.map((message) => [message.id, message]));
+  // T3's notificationTurnItem preserves the user turn-item ID but drops messageId.
+  const notificationInputs = new Map(messages.filter((message) => message.role === "user" && message.runId && message.nodeId)
+    .map((message) => [`turn-item:message:${encodeURIComponent(message.id)}`, message.id]));
+  let previousOrdinal: number | undefined;
+  for (const item of items) {
+    const notification = item.type === "notification";
+    const messageId = notification ? notificationInputs.get(item.id) : item.messageId;
+    if (notification && !messageId) continue;
+    const message = messageId ? unmatched.get(messageId) : undefined;
+    if (!message || message.streaming || item.ordinal === previousOrdinal) return undefined;
+    const payload = JSON.parse(message.payload) as unknown;
+    if (!isObject(payload) || payload.id !== message.id || payload.threadId !== threadId || payload.role !== message.role
+      || typeof payload.text !== "string" || payload.streaming !== false || !Array.isArray(payload.attachments)) return undefined;
+    if (notification ? item.status !== "completed" || message.runId !== item.runId || message.nodeId !== item.nodeId
+      || (!isObject(payload.notification) && !isObject(payload.delegatedCompletion))
+      : item.type !== `${message.role}_message`) return undefined;
+    const nativeId = item.turnId ? nativeIds.get(item.turnId) : undefined;
+    if ((item.turnId || message.role === "assistant") && !nativeId) return undefined;
+    previousOrdinal = item.ordinal;
+    unmatched.delete(message.id);
+    if (nativeId) seenTurns.add(nativeId);
+    events.push({ sequence: item.ordinal, eventId: message.id, type: "thread.message-sent", metadata: { v2Projected: true },
+      payload: { ...payload, messageId: message.id, turnId: nativeId, streaming: false } });
+  }
+  return unmatched.size === 0 && seenTurns.size === nativeIds.size ? nativeCodexPrefixLength(thread, events) : undefined;
 }
 
 function claudeAdoptedTurns(thread: CanonicalThread, start: number, events: EventRow[], afterSequence: number): number {
@@ -641,11 +720,20 @@ function buildPlan(db: Database.Database, paths: TargetPaths, conversation: Cano
   const nativeAdoption = record.identitySeed.startsWith(nativeSeedPrefix(record.source));
   const bootstrapped = record.checkpoint ? undefined : bootstrapCheckpoint(thread, record, events);
   const checkpoint = record.checkpoint ?? bootstrapped?.checkpoint;
+  const afterSequence = checkpoint ? bootstrapped?.lastSequence ?? record.lastSequence : 0;
+  const checkpointVersion = record.checkpoint?.version === 2 ? record.checkpoint.targetStreamVersion : undefined;
+  const pruned = isV2Database(db) && hasV2StreamGap(db, record.threadId, afterSequence, checkpointVersion);
   const sourcePrefixLength = checkpoint
     ? verifiedSourcePrefixLength(thread, checkpoint)
-    : nativeAdoption ? nativeCodexPrefixLength(thread, events) : undefined;
+    : nativeAdoption ? pruned ? projectedNativePrefix(db, record.threadId, thread) : nativeCodexPrefixLength(thread, events) : undefined;
   if (sourcePrefixLength === undefined || (!checkpoint && !nativeAdoption)) {
-    return { conversation, thread, record, result: conflictResult(thread, "history-diverged", "Previously imported history is no longer an unchanged source prefix.", record), titleEvent: false, previouslyImported: true };
+    const warning = nativeAdoption && !checkpoint && pruned
+      ? "T3 pruned events and its projections cannot verify an unchanged source prefix."
+      : "Previously imported history is no longer an unchanged source prefix.";
+    return { conversation, thread, record, result: conflictResult(thread, "history-diverged", warning, record), titleEvent: false, previouslyImported: true };
+  }
+  if (checkpoint && pruned) {
+    return { conversation, thread, record, result: conflictResult(thread, "history-diverged", "T3 pruned events near or after the sync checkpoint. The provider turn suffix cannot be verified.", record), titleEvent: false, previouslyImported: true };
   }
   const adopted = nativeAdoption
     ? checkpoint ? nativeCodexAdoptedTurns(thread, sourcePrefixLength, events, record.lastSequence) : 0
@@ -821,11 +909,18 @@ export async function syncConversations(selections: SyncSelection[], paths: Targ
             upsertRuntime.run(record.threadId, planned.provider.providerName, planned.provider.instanceId, planned.provider.adapterKey, plan.thread.updatedAt, JSON.stringify(cursor), JSON.stringify({ cwd: plan.thread.workspace, model: planned.provider.model, activeTurnId: null, lastError: null, modelSelection: { instanceId: planned.provider.instanceId, model: planned.provider.model, options: planned.provider.options }, lastRuntimeEvent: `t3-import.sync.${plan.thread.source}`, lastRuntimeEventAt: plan.thread.updatedAt }));
           }
           if (planned.events.length > 0) plan.result.sequence = { first, last };
+          const checkpoint = plan.checkpoint!;
+          const targetStreamVersion = last === record.lastSequence && record.checkpoint?.version === 2
+            ? record.checkpoint.targetStreamVersion : undefined;
+          const savedCheckpoint = checkpoint.version === 2 && isV2Database(db)
+            ? v2LedgerCheckpoint(db, record.threadId, last,
+              targetStreamVersion === undefined ? checkpoint : { ...checkpoint, targetStreamVersion })
+            : checkpoint;
           ledgerRecords.push({
             ...record, sourceFingerprint: plan.conversation.fingerprint,
             currentSourceKey: plan.thread.sourceKey,
             ...(plan.thread.leafId ? { sourceLeafId: plan.thread.leafId } : {}),
-            sourceTitle: plan.thread.title, checkpoint: plan.checkpoint!, syncedAt: new Date().toISOString(),
+            sourceTitle: plan.thread.title, checkpoint: savedCheckpoint, syncedAt: new Date().toISOString(),
             importerVersion: IMPORTER_VERSION, migration: schema.migration,
             lastSequence: last, backupPath: backup ?? record.backupPath, warnings: plan.result.warnings,
             isCanonical: true,

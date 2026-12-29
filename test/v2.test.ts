@@ -195,7 +195,10 @@ async function officialRuntime(): Promise<any> {
   return import(new URL(`../vendor/${directory}/runtime.mjs`, import.meta.url).href);
 }
 
-it.each(["codex", "opencode"] as const)("adopts exact native V2 %s turns and rejects a changed transcript", async (source) => {
+it.each([
+  { source: "codex", prune: false }, { source: "opencode", prune: false },
+  ...(migration === 185 ? [{ source: "codex", prune: true }] as const : []),
+] as const)("adopts exact native V2 $source turns (pruned=$prune) and rejects a changed transcript", async ({ source, prune }) => {
   const paths = createTarget(root, migration);
   const conversation = canonicalConversation(root);
   if (source === "opencode") {
@@ -224,6 +227,28 @@ it.each(["codex", "opencode"] as const)("adopts exact native V2 %s turns and rej
         nativeTurnRef: { driver: source, nativeId: "turn-1", strength: source === "codex" ? "strong" : "weak" }, ordinal: 1, status: "completed",
         startedAt: conversation.threads[0]!.createdAt, completedAt: conversation.threads[0]!.updatedAt } },
   ]);
+  if (prune) {
+    const pruned = new Database(paths.dbPath);
+    try {
+      // T3 renders a coordination input as a notification with the derived
+      // user turn-item ID, while retaining the full prompt in the message row.
+      const userItem = items.find((item) => item.type === "user_message");
+      pruned.prepare(`UPDATE orchestration_v2_projection_messages SET run_id='wake-run', node_id='wake-node',
+        payload_json=json_set(payload_json, '$.runId','wake-run','$.nodeId','wake-node','$.notification',json('{}'))
+        WHERE message_id=?`).run(userItem.messageId);
+      const itemId = `turn-item:message:${encodeURIComponent(userItem.messageId)}`;
+      pruned.prepare(`UPDATE orchestration_v2_projection_turn_items SET turn_item_id=?, type='notification',
+        run_id='wake-run', node_id='wake-node',
+        payload_json=json_remove(json_set(payload_json,'$.id',?,'$.type','notification','$.runId','wake-run','$.nodeId','wake-node'),'$.messageId')
+        WHERE turn_item_id=?`).run(itemId, itemId, userItem.id);
+      // T3 retains the create event, stream head and the projected transcript.
+      pruned.prepare(`DELETE FROM orchestration_events WHERE stream_id=?
+        AND event_type <> 'thread.created'
+        AND sequence < (SELECT MAX(sequence) FROM orchestration_events WHERE stream_id=?)`).run(threadId, threadId);
+      expect(pruned.prepare("SELECT COUNT(*) n FROM orchestration_events WHERE stream_id=? AND event_type='message.updated'").get(threadId)).toEqual({ n: 0 });
+    } finally { pruned.close(); }
+    conversation.threads[0]!.turns[0]!.user.text = "Synthetic resume context\n\nHello";
+  }
   addTurn(conversation);
   expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "syncable", newTurns: 1, threadId });
   const changed = structuredClone(conversation);
@@ -231,6 +256,24 @@ it.each(["codex", "opencode"] as const)("adopts exact native V2 %s turns and rej
   const before = eventCount(paths.dbPath);
   expect((await syncConversations([{ conversation: changed }], paths, { dryRun: false })).results[0]!.status).toBe("history-diverged");
   expect(eventCount(paths.dbPath)).toBe(before);
+  if (prune) {
+    const projection = new Database(paths.dbPath);
+    try {
+      const assistantItem = items.find((item) => item.type === "assistant_message");
+      const update = projection.prepare("UPDATE orchestration_v2_projection_turn_items SET payload_json=? WHERE turn_item_id=?");
+      const original = projection.prepare("SELECT payload_json payload FROM orchestration_v2_projection_turn_items WHERE turn_item_id=?")
+        .get(assistantItem.id) as { payload: string };
+      update.run(JSON.stringify({ ...JSON.parse(original.payload), messageId: "unpaired-message" }), assistantItem.id);
+      expect(await inspectConversationSync(conversation, paths)).toMatchObject({
+        status: "history-diverged", warnings: [expect.stringContaining("projections cannot verify")],
+      });
+      update.run(original.payload, assistantItem.id);
+      const role = projection.prepare("UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.role',?) WHERE message_id=?");
+      role.run("system", assistantItem.messageId);
+      expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "history-diverged" });
+      role.run("assistant", assistantItem.messageId);
+    } finally { projection.close(); }
+  }
   expect((await syncConversations([{ conversation }], paths, { dryRun: false })).results[0]).toMatchObject({ turnsAdded: 1 });
   expect((await syncConversations([{ conversation }], paths, { dryRun: false })).status).toBe("up-to-date");
 });
@@ -400,6 +443,25 @@ it.each(["codex", "opencode"] as const)("adopts a native %s continuation and app
   ];
   await runtime.writeEvents(paths.dbPath, events);
   addTurn(conversation);
+  if (migration === 185 && source === "codex") {
+    const pruned = new Database(paths.dbPath);
+    try {
+      pruned.prepare("DELETE FROM orchestration_events WHERE stream_id=? AND sequence<=? AND event_type<>'thread.created'")
+        .run(threadId, imported.results[0]!.sequence!.last);
+      expect(await inspectConversationSync(conversation, paths)).toMatchObject({ status: "syncable", newTurns: 1 });
+      pruned.exec("CREATE TEMP TABLE saved_suffix_event AS SELECT * FROM orchestration_events WHERE event_id='run-2-created'");
+      expect(pruned.prepare("DELETE FROM orchestration_events WHERE event_id='run-2-created'").run().changes).toBe(1);
+      expect(await inspectConversationSync(conversation, paths)).toMatchObject({
+        status: "history-diverged", warnings: [expect.stringContaining("suffix cannot be verified")],
+      });
+      pruned.exec("INSERT INTO orchestration_events SELECT * FROM saved_suffix_event");
+    } finally { pruned.close(); }
+  }
+  if (source === "codex") {
+    const changed = structuredClone(conversation);
+    changed.threads[0]!.turns[1]!.user.text = `Other prompt\n\n${turn.user.text}`;
+    expect(await inspectConversationSync(changed, paths)).toMatchObject({ status: "history-diverged" });
+  }
   const result = await syncConversations([{ conversation }], paths, { dryRun: false });
   expect(result.results[0]).toMatchObject({ turnsAdopted: 1, turnsAdded: 1 });
   const projected = new Database(paths.dbPath, { readonly: true });

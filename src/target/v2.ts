@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { checkpointForThread } from "../core/checkpoint.js";
+import { checkpointForThread, type ImportCheckpointV2 } from "../core/checkpoint.js";
 import { canonicalPath, deterministicUuid, isObject, stringValue } from "../core/util.js";
 import { compatibilityError, safetyError } from "../core/errors.js";
 import type { PlannedEvent, PlannedThread } from "./importer.js";
@@ -30,6 +30,16 @@ async function runtime(db: Database.Database): Promise<RuntimeModule> {
 export function v2Thread(db: Database.Database, threadId: string): Json | undefined {
   const row = db.prepare("SELECT payload_json payload FROM orchestration_v2_projection_threads WHERE thread_id=?").get(threadId) as { payload: string } | undefined;
   return row ? JSON.parse(row.payload) as Json : undefined;
+}
+
+export function v2LedgerCheckpoint(
+  db: Database.Database, threadId: string, lastSequence: number, checkpoint: ImportCheckpointV2,
+): ImportCheckpointV2 {
+  const row = db.prepare(`
+    SELECT stream_version version FROM orchestration_events
+    WHERE aggregate_kind='thread' AND stream_id=? AND sequence=?
+  `).get(threadId, lastSequence) as { version: number } | undefined;
+  return row ? { ...checkpoint, targetStreamVersion: row.version } : checkpoint;
 }
 
 export function v2ThreadWorkWarning(db: Database.Database, threadId: string): string | undefined {
